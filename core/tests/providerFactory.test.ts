@@ -153,6 +153,52 @@ test("azure with a malformed baseURL throws a clear message, not a raw TypeError
   );
 });
 
+// End-to-end: pins the URL the Azure SDK actually requests for each baseURL shape,
+// so an @ai-sdk/azure upgrade that changes URL construction fails here. Before
+// 3.0.84 the SDK appended /v1 to every baseURL; since then it only does so for
+// Azure hosts, which resolveAzureBaseURL compensates for.
+const AZURE_REQUEST_URLS: Array<[baseURL: string, requestUrl: string]> = [
+  [
+    "https://my-res.openai.azure.com",
+    "https://my-res.openai.azure.com/openai/v1/responses?api-version=v1",
+  ],
+  [
+    "https://my-res.openai.azure.com/openai/",
+    "https://my-res.openai.azure.com/openai/v1/responses?api-version=v1",
+  ],
+  [
+    "https://my-res.openai.azure.com/openai/v1",
+    "https://my-res.openai.azure.com/openai/v1/responses",
+  ],
+  ["https://gw.example.com", "https://gw.example.com/openai/v1/responses"],
+  ["https://gw.example.com/openai", "https://gw.example.com/openai/v1/responses"],
+  ["https://gw.example.com/azure/openai/v1/", "https://gw.example.com/azure/openai/v1/responses"],
+];
+
+for (const [baseURL, expected] of AZURE_REQUEST_URLS) {
+  test(`azure baseURL ${baseURL} requests ${expected}`, async () => {
+    envValues = { KEY: "fake-key" };
+    const model = createModel({ provider: PROVIDERS.AZURE, model: "m", apiKeyEnv: "KEY", baseURL });
+    const originalFetch = globalThis.fetch;
+    let requested: string | undefined;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      requested = input instanceof Request ? input.url : String(input);
+      throw new Error("stub: no network");
+    }) as typeof fetch;
+    try {
+      // `createModel` returns the AI SDK's LanguageModel union; Azure builds a V3
+      // model object, so call its doGenerate directly with a minimal prompt.
+      const v3 = model as Extract<typeof model, { doGenerate: unknown }>;
+      await v3
+        .doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }] })
+        .catch(() => undefined);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    assert.strictEqual(requested, expected);
+  });
+}
+
 test("openai-compatible without baseURL throws", () => {
   envValues = { KEY: "fake-key" };
   assert.throws(
