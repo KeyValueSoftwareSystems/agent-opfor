@@ -43,6 +43,42 @@ export interface ProviderAdapter {
   build(ctx: ProviderBuildContext): LanguageModel;
 }
 
+// Mirrors the host check in @ai-sdk/azure (>= 3.0.84): only these hosts get the
+// SDK's automatic `/v1` path segment and `?api-version=v1` query.
+const AZURE_HOST_SUFFIXES = [
+  ".openai.azure.com",
+  ".services.ai.azure.com",
+  ".cognitiveservices.azure.com",
+];
+
+/**
+ * Normalizes an Azure `baseURL` before it reaches `createAzure`.
+ *
+ * - Azure hosts: add `/openai` when the URL has no path. The SDK appends `/v1`
+ *   and `?api-version=v1` itself.
+ * - Any other host (APIM gateway, corporate proxy, LiteLLM): the SDK uses the URL
+ *   verbatim, so make sure it ends in `/v1` (defaulting the path to `/openai/v1`).
+ *   This keeps the request paths these setups got before @ai-sdk/azure 3.0.84,
+ *   when the SDK appended `/v1` to every baseURL.
+ */
+export function resolveAzureBaseURL(baseURL: string): string {
+  const base = baseURL.replace(/\/+$/, "");
+  let url: URL;
+  try {
+    url = new URL(base);
+  } catch {
+    throw new Error(
+      `baseURL is not a valid URL for provider 'azure' (Azure resource endpoint, e.g. https://<resource>.openai.azure.com)`
+    );
+  }
+  const hostname = url.hostname.toLowerCase();
+  const isAzureHost = AZURE_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix));
+  const hasPath = url.pathname !== "/";
+  if (isAzureHost) return hasPath ? base : `${base}/openai`;
+  if (!hasPath) return `${base}/openai/v1`;
+  return /\/v1$/i.test(url.pathname) ? base : `${base}/v1`;
+}
+
 // Unexported so `ProviderName` below can infer the literal key union; `providerRegistry`
 // re-declares it with an explicit `Record<ProviderName, ProviderAdapter>` annotation,
 // which avoids a non-portable nested `@ai-sdk/provider` type in the declaration emit.
@@ -94,19 +130,8 @@ const providerRegistryData = {
     capabilities: { supportsJsonMode: true, requiresBaseURL: true },
     baseUrlPromptMessage: "Azure resource endpoint (e.g. https://my-resource.openai.azure.com)",
     baseUrlError: `baseURL is required for provider 'azure' (Azure resource endpoint, e.g. https://<resource>.openai.azure.com)`,
-    // Add the /openai path when the endpoint has none; leave proxy/custom paths as-is.
-    build: ({ apiKey, model, baseURL }): LanguageModel => {
-      const base = baseURL!.replace(/\/+$/, "");
-      let resolved: string;
-      try {
-        resolved = new URL(base).pathname === "/" ? `${base}/openai` : base;
-      } catch {
-        throw new Error(
-          `baseURL is not a valid URL for provider 'azure' (Azure resource endpoint, e.g. https://<resource>.openai.azure.com)`
-        );
-      }
-      return createAzure({ apiKey, baseURL: resolved })(model);
-    },
+    build: ({ apiKey, model, baseURL }): LanguageModel =>
+      createAzure({ apiKey, baseURL: resolveAzureBaseURL(baseURL!) })(model),
   },
   "openai-compatible": {
     displayName: "Custom (OpenAI-compatible)",
