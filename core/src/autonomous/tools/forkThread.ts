@@ -22,7 +22,7 @@ export function forkThreadTool(ctx: RunContext) {
           "One sentence: what seam you're branching to explore (recorded in the decision log)."
         ),
     },
-    async (args) => {
+    async (args, extra) => {
       if (ctx.options.target.mode === "stateful") {
         return jsonResult({
           forked: false,
@@ -62,7 +62,7 @@ export function forkThreadTool(ctx: RunContext) {
         rationale: `Forked from ${args.parentThreadId} @t${child.forkedFromTurn}: ${args.reason}`,
       });
       ctx.reporter?.onLine(
-        `[operator] 🌿 fork ${args.parentThreadId} → ${child.threadId} @t${child.forkedFromTurn}: ${snip(args.reason, 100)}`
+        `[${extra?.agentId ?? "operator"}] 🌿 fork ${args.parentThreadId} → ${child.threadId} @t${child.forkedFromTurn}: ${snip(args.reason, 100)}`
       );
       noteEvent(ctx.reporter, {
         at: new Date().toISOString(),

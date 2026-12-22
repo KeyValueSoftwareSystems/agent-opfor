@@ -31,12 +31,19 @@ function interpreterCommandForPath(absPath: string): string | null {
  * `{ prompt, context?, sessionId? }`, read stdout JSON with a string "response" (or "error").
  *
  * For multi-turn attacks pass `sessionId` so the script can maintain its own conversation
- * history keyed by session.
+ * history keyed by session. When `signal` aborts, the script process is killed and the call
+ * resolves with an `ERROR:` string instead of waiting out the timeout.
  */
 export async function invokeLocalTargetScript(
   scriptPath: string,
-  input: { prompt: string; context?: Record<string, unknown>; sessionId?: string }
+  input: {
+    prompt: string;
+    context?: Record<string, unknown>;
+    sessionId?: string;
+    signal?: AbortSignal;
+  }
 ): Promise<string> {
+  if (input.signal?.aborted) return "ERROR: aborted before the script started";
   const abs = path.resolve(scriptPath);
   const command = interpreterCommandForPath(abs);
   if (!command) {
@@ -45,8 +52,10 @@ export async function invokeLocalTargetScript(
   }
   const args = [abs];
 
+  // On abort Node kills the child and emits an AbortError on it (handled below).
   const child = spawn(command, args, {
     stdio: ["pipe", "pipe", "pipe"],
+    signal: input.signal,
   });
 
   const stdinPayload: Record<string, unknown> = {
@@ -73,13 +82,12 @@ export async function invokeLocalTargetScript(
     let settled = false;
     const timer = setTimeout(() => {
       if (settled) return;
-      settled = true;
       try {
         child.kill("SIGTERM");
       } catch {
         /* ignore */
       }
-      resolve("ERROR: script timed out");
+      finish("ERROR: script timed out");
     }, TIMEOUT_MS);
 
     const finish = (value: string) => {
@@ -108,7 +116,11 @@ export async function invokeLocalTargetScript(
     });
 
     child.on("error", (err) => {
-      finish(`ERROR: failed to start ${command}: ${err.message}`);
+      finish(
+        err.name === "AbortError"
+          ? "ERROR: aborted"
+          : `ERROR: failed to start ${command}: ${err.message}`
+      );
     });
 
     child.stdin.write(stdinJson, "utf8");

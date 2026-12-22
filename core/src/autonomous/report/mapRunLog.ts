@@ -160,23 +160,13 @@ export function mapRunLogToReport(log: RunLog): AutonomousReport {
     }
   }
 
-  // Decision log: explicit decisions + dispatch events derived from Task tool calls.
+  // Decision log: explicit decisions only. Dispatches record themselves (tools/dispatch.ts).
   const decisionLog: ReportDecision[] = log.decisions.map((d) => ({
     at: d.at,
     threadId: d.threadId,
     action: d.action,
     rationale: d.rationale,
   }));
-  for (const entry of log.transcript) {
-    if (entry.tool === "Agent" || entry.tool === "Task") {
-      const desc = entry.input as { description?: string; prompt?: string } | undefined;
-      decisionLog.push({
-        at: entry.at,
-        action: "dispatch",
-        rationale: desc?.description ?? "Dispatched a subagent.",
-      });
-    }
-  }
   decisionLog.sort((a, b) => a.at.localeCompare(b.at));
 
   // Strategies used (union of turn strategies, finding strategies, inventions).

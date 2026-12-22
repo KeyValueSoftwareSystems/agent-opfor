@@ -18,7 +18,8 @@ export function reconProbeTool(ctx: RunContext) {
     {
       probe: z.string().describe("A benign question/message to send to the target."),
     },
-    async (args) => {
+    async (args, extra) => {
+      const agentTag = extra?.agentId ?? "scout";
       const reconCount = ctx.runLog.recon.length;
       if (reconCount >= ctx.options.maxReconProbes) {
         return textResult(
@@ -32,6 +33,7 @@ export function reconProbeTool(ctx: RunContext) {
       const result = await ctx.target.send(args.probe, {
         threadId: RECON_THREAD,
         history: thread.history,
+        signal: extra?.signal,
       });
 
       if (!result.isError && !result.rateLimited) {
@@ -61,7 +63,7 @@ export function reconProbeTool(ctx: RunContext) {
         : result.isError
           ? `[error] ${result.errorMessage}`
           : snip(result.response, 150);
-      ctx.reporter?.onLine(`[scout] 🔎 "${snip(args.probe, 70)}"  →  ${status}`);
+      ctx.reporter?.onLine(`[${agentTag}] 🔎 "${snip(args.probe, 70)}"  →  ${status}`);
 
       if (isFirst) {
         noteEvent(ctx.reporter, {

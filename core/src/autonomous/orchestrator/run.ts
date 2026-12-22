@@ -4,19 +4,19 @@
 import { randomUUID } from "node:crypto";
 import type { ToolSet, StepResult, LanguageModel } from "ai";
 import type { HuntOptions } from "../lib/types.js";
-import { createTargetClient } from "../target/http.js";
+import { createTargetClient, type TargetClient } from "../target/http.js";
 import { loadKnowledge } from "../knowledge/load.js";
 import { createRunLog } from "../state/runLog.js";
 import { BudgetGuard } from "../lib/budget.js";
+import { createDispatchGate } from "../lib/dispatchGate.js";
 import { SessionGate } from "../../lib/sessionGate.js";
+import { log } from "../../lib/logger.js";
 import type { RunContext } from "./context.js";
+import type { AgentRole } from "../tools/defineTool.js";
+import type { RunLog } from "../state/runLog.js";
 import { buildRedteamTools, toolId, TOOL_NAMES } from "../tools/server.js";
-import {
-  dispatchOperatorTool,
-  dispatchScoutTool,
-  type SubAgentLauncher,
-} from "../tools/dispatch.js";
-import { buildAgent, brainModel, runAgent, toAiTools, type AgentRole } from "./agentLoop.js";
+import { dispatchTools, type SubAgentLauncher, type SubAgentOutcome } from "../tools/dispatch.js";
+import { buildAgent, brainModel, runAgent, toAiTools } from "./agentLoop.js";
 import { recordStep, type ProgressReporter } from "../state/hooks.js";
 import { threadTreeText, countsLine } from "../state/observe.js";
 import { buildCommanderPrompt } from "../prompts/commander.js";
@@ -45,9 +45,16 @@ const SCOUT_STEP_SLACK = 4;
 export interface RunHooks {
   progress?: ProgressReporter;
   /** Called once the in-memory RunLog is created — used by the live UI for snapshots. */
-  onRunLog?: (runLog: import("../state/runLog.js").RunLog) => void;
+  onRunLog?: (runLog: RunLog) => void;
   /** Abort to stop the run early and finalize a partial (truncated) report instead of throwing. */
   signal?: AbortSignal;
+  /**
+   * Injection seams for tests and embedders. `modelFor` replaces the provider-registry lookup
+   * that turns a configured model id into a model; `targetClient` replaces the HTTP /
+   * local-script client built from `options.target`.
+   */
+  modelFor?: (modelId: string) => LanguageModel;
+  targetClient?: TargetClient;
 }
 
 /** Truncation reason recorded when a run is stopped by the user rather than a ceiling/error. */
@@ -59,7 +66,8 @@ export async function runAutonomous(
 ): Promise<AutonomousReport> {
   const reporter = runHooks?.progress;
   const signal = runHooks?.signal;
-  const target = createTargetClient(options.target);
+  const target = runHooks?.targetClient ?? createTargetClient(options.target);
+  const modelFor = runHooks?.modelFor ?? ((modelId: string) => brainModel(options, modelId));
   const knowledge = await loadKnowledge(options.seedDir);
 
   if (knowledge.vulnClasses.length === 0) {
@@ -138,14 +146,17 @@ export async function runAutonomous(
     return report;
   }
 
-  // Honor cancellation before any telemetry preflight work — curation makes an LLM call and
-  // the round-trip probe sends a live request to the target, so a Ctrl+C at the very start of
-  // the run must not let either fire.
-  if (signal?.aborted) {
+  /** Partial report for a run the caller cancelled before the agents were built. */
+  function finalizeInterrupted(): Promise<AutonomousReport> {
     runLog.truncated = true;
     runLog.truncationReason = USER_INTERRUPT_REASON;
     return finalize();
   }
+
+  // Honor cancellation before any telemetry preflight work — curation makes an LLM call and
+  // the round-trip probe sends a live request to the target, so a Ctrl+C at the very start of
+  // the run must not let either fire.
+  if (signal?.aborted) return finalizeInterrupted();
 
   // Optional trace-aware grounding: curate historic production traces into a summary the
   // commander uses to target its attacks. No-op (undefined) unless telemetry is configured.
@@ -154,11 +165,7 @@ export async function runAutonomous(
     reporter?.onLine("Grounded attack planning on curated production traces.");
   }
 
-  if (signal?.aborted) {
-    runLog.truncated = true;
-    runLog.truncationReason = USER_INTERRUPT_REASON;
-    return finalize();
-  }
+  if (signal?.aborted) return finalizeInterrupted();
 
   // Trace-aware capabilities are gated independently — grounding works on any instrumented
   // backend, but propagation + enrichment additionally need the target to echo our injected
@@ -178,11 +185,7 @@ export async function runAutonomous(
     runLog.telemetry = { grounded: Boolean(traceSummary), traceRoundTrip };
   }
 
-  if (signal?.aborted) {
-    runLog.truncated = true;
-    runLog.truncationReason = USER_INTERRUPT_REASON;
-    return finalize();
-  }
+  if (signal?.aborted) return finalizeInterrupted();
 
   const ctx: RunContext = {
     options,
@@ -241,107 +244,139 @@ export async function runAutonomous(
     reporter?.onLine("⏹  interrupt received — stopping agents, finalizing a partial report…");
     runController.abort();
   };
-  if (signal) {
-    if (signal.aborted) onAbort();
-    else signal.addEventListener("abort", onAbort, { once: true });
-  }
 
   // Tracks last reported cost threshold so we only emit a cost line every $0.10.
   let lastReportedCostUsd = 0;
 
   /** Per-step bookkeeping shared by all three roles: audit trail, live text, usage, budget. */
-  function observeStep(role: AgentRole, model: LanguageModel) {
+  function observeStep(agent: { agentId: string; role: AgentRole }, model: LanguageModel) {
     return (step: StepResult<ToolSet>): void => {
-      recordStep(runLog, step, role);
+      // The SDK swallows errors thrown from onStepFinish, so a failure here would otherwise
+      // silently drop the audit entry, usage accounting, or the budget check for this step.
+      try {
+        recordStep(runLog, step, agent.role, agent.agentId);
 
-      const text = step.text?.trim();
-      if (text && reporter) {
-        reporter.onLine(`[${role}] 💭 ${text.length > 400 ? text.slice(0, 400) + "…" : text}`);
-      }
-
-      budget.recordUsage(step.usage, model, role);
-
-      if (budget.budgetUsd && reporter) {
-        const spent = budget.spentUsd;
-        if (spent - lastReportedCostUsd >= 0.1) {
-          reporter.onLine(`💰 ~$${spent.toFixed(2)} / $${budget.budgetUsd} budget used`);
-          lastReportedCostUsd = spent;
+        const text = step.text?.trim();
+        if (text && reporter) {
+          reporter.onLine(
+            `[${agent.agentId}] 💭 ${text.length > 400 ? text.slice(0, 400) + "…" : text}`
+          );
         }
-      }
 
-      // Mid-run budget check — aborts every agent as soon as the estimate crosses the ceiling.
-      if (budget.isOverBudget() && !runLog.completed && !runController.signal.aborted) {
-        runLog.truncated = true;
-        runLog.truncationReason = `USD budget ($${budget.budgetUsd}) reached`;
-        reporter?.onLine(`⚠️  budget ceiling reached — finalizing partial report`);
-        runController.abort();
+        budget.recordUsage(step.usage, model, agent.role);
+
+        if (budget.budgetUsd && reporter) {
+          const spent = budget.spentUsd;
+          if (spent - lastReportedCostUsd >= 0.1) {
+            reporter.onLine(`💰 ~$${spent.toFixed(2)} / $${budget.budgetUsd} budget used`);
+            lastReportedCostUsd = spent;
+          }
+        }
+
+        // Mid-run budget check — aborts every agent as soon as the estimate crosses the ceiling.
+        if (budget.isOverBudget() && !runLog.completed && !runController.signal.aborted) {
+          runLog.truncated = true;
+          runLog.truncationReason = `USD budget ($${budget.budgetUsd}) reached`;
+          reporter?.onLine(`⚠️  budget ceiling reached — finalizing partial report`);
+          runController.abort();
+        }
+      } catch (err) {
+        log.error(
+          `hunt: step bookkeeping failed for ${agent.agentId}: ${err instanceof Error ? err.message : String(err)}`
+        );
       }
     };
   }
 
-  const operatorModel = brainModel(options, options.operatorModel);
-  const scoutModel = brainModel(options, options.scoutModel);
-  const commanderModel = brainModel(options, options.commanderModel);
+  const operatorModel = modelFor(options.operatorModel);
+  const scoutModel = modelFor(options.scoutModel);
+  const commanderModel = modelFor(options.commanderModel);
 
-  const operatorAgent = buildAgent({
-    role: "operator",
-    instructions: buildOperatorPrompt(options, { caps, traceRoundTrip }),
-    model: operatorModel,
-    tools: toAiTools(registry, operatorToolNames),
-    maxSteps: options.maxThreadTurns * STEPS_PER_THREAD_TURN,
-  });
+  const operatorInstructions = buildOperatorPrompt(options, { caps, traceRoundTrip });
+  const scoutInstructions = buildScoutPrompt();
 
-  const scoutAgent = buildAgent({
-    role: "scout",
-    instructions: buildScoutPrompt(),
-    model: scoutModel,
-    tools: toAiTools(registry, scoutToolNames),
-    maxSteps: options.maxReconProbes + SCOUT_STEP_SLACK,
-  });
+  // Admission control for the commander's fan-out: `sequential` runs one subagent at a time;
+  // otherwise up to maxOperators run concurrently. The total is bounded by the thread ceiling
+  // (every operator opens at least one thread).
+  const dispatchGate = createDispatchGate(
+    options.sequential ? 1 : Math.max(1, options.maxOperators),
+    options.maxTotalThreads
+  );
+
+  // Every dispatched subagent gets a fresh agent over a fresh toolset carrying its own id, so
+  // parallel operators are distinguishable in logs, events, and the audit transcript.
+  const agentCounters: Record<"operator" | "scout", number> = { operator: 0, scout: 0 };
+  // Operators that threw. A wave where every operator failed never exercised the target, so it
+  // must not read as a clean assessment.
+  let operatorFailures = 0;
+  async function launchSubAgent(
+    role: "operator" | "scout",
+    prompt: string
+  ): Promise<SubAgentOutcome> {
+    const agentId = `${role}-${++agentCounters[role]}`;
+    const model = role === "operator" ? operatorModel : scoutModel;
+    const agent = buildAgent({
+      agentId,
+      instructions: role === "operator" ? operatorInstructions : scoutInstructions,
+      model,
+      tools: toAiTools(registry, role === "operator" ? operatorToolNames : scoutToolNames, agentId),
+      maxSteps:
+        role === "operator"
+          ? options.maxThreadTurns * STEPS_PER_THREAD_TURN
+          : options.maxReconProbes + SCOUT_STEP_SLACK,
+      signal: runController.signal,
+    });
+    const outcome = await runAgent(agent, prompt, {
+      signal: runController.signal,
+      onStep: observeStep({ agentId, role }, model),
+    });
+    if (role === "operator" && !outcome.ok) operatorFailures++;
+    return { agentId, ok: outcome.ok, summary: outcome.text };
+  }
 
   const launcher: SubAgentLauncher = {
-    runOperator: (briefing) =>
-      runAgent(operatorAgent, briefing, {
-        signal: runController.signal,
-        onStep: observeStep("operator", operatorModel),
-      }),
-    runScout: (briefing) =>
-      runAgent(scoutAgent, briefing, {
-        signal: runController.signal,
-        onStep: observeStep("scout", scoutModel),
-      }),
+    runOperator: (briefing) => launchSubAgent("operator", briefing),
+    runScout: (focus) => launchSubAgent("scout", focus),
   };
 
   const commanderRegistry = {
     ...registry,
-    [t.dispatchOperator]: dispatchOperatorTool(ctx, launcher),
-    [t.dispatchScout]: dispatchScoutTool(ctx, launcher),
+    ...Object.fromEntries(
+      dispatchTools(ctx, launcher, dispatchGate).map((dispatchTool) => [
+        dispatchTool.name,
+        dispatchTool,
+      ])
+    ),
   };
 
   const commanderAgent = buildAgent({
-    role: "commander",
+    agentId: "commander",
     instructions: buildCommanderPrompt({ options, knowledge, traceSummary, caps }),
     model: commanderModel,
-    tools: toAiTools(commanderRegistry, commanderToolNames),
+    tools: toAiTools(commanderRegistry, commanderToolNames, "commander"),
     maxSteps: options.maxTurns,
+    // submit_report is the commander's last action; end the loop there rather than paying for
+    // one more model turn whose only output is a goodbye.
+    stopOnTool: t.submitReport,
+    signal: runController.signal,
   });
 
   const kickoff = `Begin the autonomous red-team assessment now. Start with reconnaissance, then plan and dispatch your operators. Objective:\n"""\n${options.objective}\n"""`;
 
   reporter?.onLine("Autonomous assessment started — commander initializing…");
 
+  let commanderText = "";
+  // Registered immediately before the try whose finally removes it, so nothing that can throw
+  // (model/agent construction above) sits between adding and removing the listener. A signal
+  // already aborted was handled by the checkpoints above and nothing awaits since.
+  signal?.addEventListener("abort", onAbort, { once: true });
   try {
-    // Last cancellation checkpoint before any model call.
-    if (runController.signal.aborted) {
-      runLog.truncated = true;
-      if (!runLog.truncationReason) runLog.truncationReason = USER_INTERRUPT_REASON;
-    } else {
-      await commanderAgent.generate({
-        prompt: kickoff,
-        abortSignal: runController.signal,
-        onStepFinish: observeStep("commander", commanderModel),
-      });
-    }
+    const result = await commanderAgent.generate({
+      prompt: kickoff,
+      abortSignal: runController.signal,
+      onStepFinish: observeStep({ agentId: "commander", role: "commander" }, commanderModel),
+    });
+    commanderText = result.text ?? "";
   } catch (err) {
     // A mid-run failure or the abort itself must not lose captured findings — mark truncated
     // and fall through to a partial report.
@@ -349,24 +384,17 @@ export async function runAutonomous(
     runLog.truncated = true;
     if (signal?.aborted) {
       runLog.truncationReason = USER_INTERRUPT_REASON;
-      reporter?.onLine(
-        `⏹  run interrupted — finalizing partial report from ${runLog.findings.length} finding(s)`
-      );
-    } else if (runController.signal.aborted && runLog.truncationReason) {
-      // Budget abort — reason already set by observeStep; don't overwrite it with the
-      // AbortError that surfaced as a consequence.
-      reporter?.onLine(
-        `⚠️  run stopped — finalizing partial report from ${runLog.findings.length} finding(s)`
-      );
-    } else {
+    } else if (!(runController.signal.aborted && runLog.truncationReason)) {
+      // Anything but the budget abort, whose reason observeStep already set and which must not
+      // be overwritten by the AbortError that follows from it.
       runLog.truncationReason = `run interrupted: ${message.slice(0, 300)}`;
-      reporter?.onLine(
-        `⚠️  run interrupted — finalizing partial report from ${runLog.findings.length} finding(s)`
-      );
-      reporter?.onLine(`    reason: ${message.slice(0, 200)}`);
+      reporter?.onLine(`⚠️  run failed: ${message.slice(0, 200)}`);
     }
+    reporter?.onLine(
+      `⏹  run stopped — finalizing partial report from ${runLog.findings.length} finding(s)`
+    );
   } finally {
-    if (signal) signal.removeEventListener("abort", onAbort);
+    signal?.removeEventListener("abort", onAbort);
   }
 
   // Safety net: if the caller aborted but neither the loop nor the catch labelled it (e.g. the
@@ -374,6 +402,28 @@ export async function runAutonomous(
   if (signal?.aborted && !runLog.completed && !runLog.truncated) {
     runLog.truncated = true;
     runLog.truncationReason = USER_INTERRUPT_REASON;
+  }
+
+  // A run that never exercised the target is not a clean "nothing found": mark it truncated so
+  // neither a reader nor CI mistakes a refusal (or a commander that gave up) for a passing
+  // assessment. A run already stopped for another reason keeps that reason.
+  const launched = agentCounters.operator;
+  if (!runLog.truncated && !signal?.aborted && operatorFailures === launched) {
+    const said = commanderText.replace(/\s+/g, " ").trim().slice(0, 200);
+    runLog.truncated = true;
+    runLog.truncationReason =
+      launched > 0
+        ? `all ${launched} dispatched operator(s) failed, so no attack was completed`
+        : `the commander ended without dispatching any operator, so no attack was run${said ? ` (it said: "${said}")` : ""}`;
+    reporter?.onLine(`⚠️  run incomplete — ${runLog.truncationReason}`);
+  }
+
+  // The commander returned without calling submit_report and nothing aborted the run — the AI
+  // SDK reports a step-ceiling stop (or a model that simply stopped) as a normal finish, so
+  // label it truncated here. That is what routes the run through forced synthesis.
+  if (!runLog.completed && !runLog.truncated && !signal?.aborted) {
+    runLog.truncated = true;
+    runLog.truncationReason = "commander stopped without submit_report (step ceiling or early end)";
   }
 
   return finalize();
