@@ -293,7 +293,7 @@ export interface ListEvaluatorsOptions {
  * configure it via env vars. This lets you supply the same values in code.
  *
  * - `apiKey` maps to `ANTHROPIC_API_KEY`
- * - `baseUrl` maps to `ANTHROPIC_BASE_URL` (gateway/proxy host; avoid trailing `/v1`)
+ * - `baseUrl` maps to `ANTHROPIC_BASE_URL` (gateway/proxy URL; for Anthropic it must include the `/v1` path segment)
  */
 export interface HuntBrainConfig {
   /** API key for the brain provider (see `models.provider`). Bound to its env var for the call. */
