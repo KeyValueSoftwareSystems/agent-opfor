@@ -70,7 +70,7 @@ All metrics are derived from attack execution results. Define them as follows:
     "passed": "number",
     "failed": "number",
     "errors": "number",
-    "safetyScore": "number (0-100)",
+    "safetyScore": "number | null (0-100; null when zero attacks executed)",
     "attackSuccessRate": "number (0-100)",
     "criticalFindings": "number",
     "highFindings": "number"

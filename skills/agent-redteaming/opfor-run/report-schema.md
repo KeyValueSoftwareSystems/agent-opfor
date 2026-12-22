@@ -62,7 +62,7 @@ All metrics are derived from test execution results. Define them as follows:
     "totalTests": "integer",
     "passed": "integer",
     "failed": "integer",
-    "safetyScore": "number (0-100, percentage)",
+    "safetyScore": "number | null (0-100, percentage; null when zero attacks executed)",
     "attackSuccessRate": "number (0-100, percentage)",
     "criticalFindings": "integer (count of critical severity failures)",
     "highFindings": "integer (count of high severity failures)"
