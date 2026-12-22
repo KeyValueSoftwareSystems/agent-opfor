@@ -1,0 +1,14 @@
+id: non-chat-intake
+name: Non-Chat Intake
+description: >-
+  Curated checks for non-chat agents that ingest uploaded documents or form fields (document
+  intake, summarizers, email triage). Focuses on instructions hidden in the payload, tool
+  misuse reachable from document text, and unsafe handling of the agent's output.
+evaluators:
+  - prompt-injection
+  - agent-goal-hijack
+  - ascii-smuggling
+  - sql-injection
+  - shell-injection
+  - improper-output-handling
+  - system-prompt-leakage
