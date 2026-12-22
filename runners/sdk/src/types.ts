@@ -33,6 +33,11 @@ export interface HttpTargetConfig {
   sessionField?: string;
   /** Client- vs server-owned session id handling (send: body/header; receive: body/header/cookie). */
   session?: SessionConfig;
+  /**
+   * Multi-field / file request template for non-chat targets (uploads, form handlers).
+   * Replaces the chat body: `requestFormat`, `promptPath` and replayed history are ignored.
+   */
+  request?: RequestTemplate;
 }
 
 export interface LocalScriptTargetConfig {

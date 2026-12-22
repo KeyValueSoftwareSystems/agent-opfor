@@ -24,7 +24,7 @@ export function getEnv(name: string): string | undefined {
 }
 
 /**
- * Expands `${VAR}` references in header values via the configured env provider.
+ * Expands `${VAR}` references in header (or request field) values via the configured env provider.
  * Shared by agent (`target.headers`) and MCP (`target.urlHeaders`) targets so
  * both surfaces resolve secrets the same way.
  */
@@ -35,7 +35,7 @@ export function expandEnvInHeaders(headers: Record<string, string>): Record<stri
       const trimmed = name.trim();
       const value = getEnv(trimmed);
       if (value === undefined) {
-        log.warn(`header "${k}" references undefined env var "${trimmed}" — sending it as empty.`);
+        log.warn(`"${k}" references undefined env var "${trimmed}" — sending it as empty.`);
       }
       return value ?? "";
     });

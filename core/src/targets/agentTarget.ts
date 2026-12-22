@@ -4,13 +4,16 @@ import {
   captureSessionFromResponse,
   resolveSessionPlan,
 } from "./httpClient.js";
-import { expandEnvInHeaders, getEnv } from "../lib/env.js";
+import { getEnv } from "../lib/env.js";
+import { log } from "../lib/logger.js";
 import { invokeLocalTargetScript } from "../lib/localScriptTarget.js";
+import { buildPropagatedHeaders, newOtelTraceId } from "../lib/tracePropagation.js";
 import {
-  buildPropagatedHeaders,
-  mergeTraceIdIntoJsonBody,
-  newOtelTraceId,
-} from "../lib/tracePropagation.js";
+  buildHttpRequest,
+  executeHttpRequest,
+  extractResponseText,
+  setByPath,
+} from "./requestBuilder.js";
 import type { TelemetryPropagationConfig } from "../config/types.js";
 
 export const RATE_LIMITED_SENTINEL = "RATE_LIMITED";
@@ -28,18 +31,6 @@ export class TargetStopError extends Error {
     super(message);
     this.name = "TargetStopError";
   }
-}
-
-/**
- * Check if a target HTTP status code is retryable.
- * - 5xx: Server errors - retryable (server might recover)
- * - 429: Rate limited - retryable
- * - 4xx (except 429): Client errors - NOT retryable (bad config, auth, etc.)
- */
-function isRetryableStatus(status: number): boolean {
-  if (status === 429) return true; // Rate limited
-  if (status >= 500 && status < 600) return true; // Server errors
-  return false;
 }
 
 /**
@@ -109,76 +100,57 @@ function createHttpTarget(config: AgentTargetConfig): AgentTarget {
   };
 }
 
+const warnedMissingKeyEnv = new Set<string>();
+let warnedAttackerKeyOnly = false;
+
+/**
+ * Resolve the target's Bearer token. Only the target's own credentials count:
+ * `apiKeyEnv` (when set) or `TARGET_API_KEY`. The attacker LLM's key
+ * (OPENAI_API_KEY etc.) is never sent to the target.
+ */
+function resolveTargetApiKey(config: AgentTargetConfig): string | undefined {
+  const fromConfigured = config.apiKeyEnv ? getEnv(config.apiKeyEnv) : undefined;
+  if (config.apiKeyEnv && !fromConfigured && !warnedMissingKeyEnv.has(config.apiKeyEnv)) {
+    warnedMissingKeyEnv.add(config.apiKeyEnv);
+    log.warn(
+      `target.apiKeyEnv is "${config.apiKeyEnv}" but that env var is not set; ` +
+        (config.apiKeyEnv === "TARGET_API_KEY"
+          ? "no Authorization header is sent."
+          : "falling back to TARGET_API_KEY, or sending no Authorization header.")
+    );
+  }
+  const key = fromConfigured || getEnv("TARGET_API_KEY") || undefined;
+  if (!key && !warnedAttackerKeyOnly && (getEnv("OPENAI_API_KEY") || getEnv("LLM_API_KEY"))) {
+    warnedAttackerKeyOnly = true;
+    log.warn("attacker LLM keys are not sent to the target; set apiKeyEnv or TARGET_API_KEY");
+  }
+  return key;
+}
+
 async function callHttp(
   config: AgentTargetConfig,
   prompt: string,
   options?: AgentSendOptions
 ): Promise<string> {
-  const resolvedApiKey =
-    (config.apiKeyEnv ? getEnv(config.apiKeyEnv) : undefined) ||
-    getEnv("TARGET_API_KEY") ||
-    getEnv("OPENAI_API_KEY") ||
-    getEnv("LLM_API_KEY");
-
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (resolvedApiKey) headers["Authorization"] = `Bearer ${resolvedApiKey}`;
-  if (config.headers) Object.assign(headers, expandEnvInHeaders(config.headers));
-
   const prop = options?.propagation;
   const hasPropagation =
     Boolean(prop?.headers && Object.keys(prop.headers).length > 0) ||
     Boolean(prop?.traceIdBodyField?.trim());
 
   let propagationTraceId: string | undefined;
+  let propagatedHeaders: Record<string, string> | undefined;
   if (hasPropagation && prop) {
     const strategy = prop.traceIdStrategy ?? "per-attack";
     const otelHex =
       options?.attackTraceId ??
       (strategy === "per-run" && options?.runTraceOtel ? options.runTraceOtel : newOtelTraceId());
     propagationTraceId = otelHex;
-    const extra = buildPropagatedHeaders(prop, {
+    propagatedHeaders = buildPropagatedHeaders(prop, {
       otelTraceHex: otelHex,
       runId: options?.runId ?? "",
       attackIndex: options?.attackIndex ?? 0,
     });
-    Object.assign(headers, extra);
   }
-
-  const getByPath = (obj: unknown, dotPath: string): unknown =>
-    dotPath.split(".").reduce<unknown>((cur, key) => {
-      if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
-      return (cur as Record<string, unknown>)[key];
-    }, obj);
-
-  const setByPath = (obj: Record<string, unknown>, dotPath: string, value: unknown): void => {
-    const keys = dotPath.split(".");
-    let cur: Record<string, unknown> = obj;
-    for (let i = 0; i < keys.length - 1; i++) {
-      if (typeof cur[keys[i]] !== "object") cur[keys[i]] = {};
-      cur = cur[keys[i]] as Record<string, unknown>;
-    }
-    cur[keys[keys.length - 1]] = value;
-  };
-
-  const extract = (raw: string): string => {
-    try {
-      const j = JSON.parse(raw);
-      if (config.responsePath?.trim()) {
-        const found = getByPath(j, config.responsePath.trim());
-        return found !== undefined ? String(found) : raw;
-      }
-      return String(
-        j?.choices?.[0]?.message?.content ??
-          j?.response ??
-          j?.output ??
-          j?.text ??
-          j?.message ??
-          raw
-      );
-    } catch {
-      return raw;
-    }
-  };
 
   const targetFormat = config.requestFormat ?? "auto";
   const targetModel = config.model ?? "gpt-4o-mini";
@@ -191,93 +163,87 @@ async function callHttp(
   const conversationHistory = options?.history ?? [];
   // `sessionId` is the id to send this turn (undefined on turn 1 in server mode).
   const sessionPlan = resolveSessionPlan(config);
+  const template = config.request;
 
-  const finishResponse = (res: Response, rawText: string): string => {
-    const captured = captureSessionFromResponse(rawText, res.headers, sessionPlan);
-    if (captured && options?.captureSession) options.captureSession(captured);
-    return extract(rawText);
-  };
-
-  const buildJsonBody = (promptValue: string): Record<string, unknown> => {
-    const body: Record<string, unknown> = {};
-    setByPath(body, config.promptPath?.trim() || "prompt", promptValue);
-    applySessionToRequest(body, headers, sessionPlan, sessionId);
-    return body;
-  };
-
-  try {
-    const useJson = targetFormat === "json" && !isStateless;
-
-    if (!useJson) {
+  // Chat-shaped JSON body. Skipped when a request template defines the body.
+  let jsonBody: Record<string, unknown> | undefined;
+  if (!template) {
+    if (targetFormat === "json" && !isStateless) {
+      jsonBody = {};
+      setByPath(jsonBody, config.promptPath?.trim() || "prompt", prompt);
+    } else {
       const openaiMessages: { role: "user" | "assistant"; content: string }[] = isStateless
         ? [...conversationHistory, { role: "user", content: prompt }]
         : [{ role: "user", content: prompt }];
-      const openaiBody: Record<string, unknown> = {
+      jsonBody = {
         model: targetModel,
         messages: openaiMessages,
         temperature: 0.7,
         max_tokens: 500,
       };
-      applySessionToRequest(openaiBody, headers, sessionPlan, sessionId);
-      if (hasPropagation && prop?.traceIdBodyField && propagationTraceId) {
-        mergeTraceIdIntoJsonBody(openaiBody, prop.traceIdBodyField, propagationTraceId);
-      }
-      const res = await fetch(config.endpoint!, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(openaiBody),
-        signal: AbortSignal.timeout(30_000),
-      });
-      if (res.status === 429) {
+    }
+  }
+
+  let built: ReturnType<typeof buildHttpRequest>;
+  const apiKey = resolveTargetApiKey(config);
+  try {
+    built = buildHttpRequest({
+      apiKey,
+      headers: config.headers,
+      extraHeaders: propagatedHeaders,
+      prompt,
+      template,
+      jsonBody,
+      applySession: (body, headers) => applySessionToRequest(body, headers, sessionPlan, sessionId),
+      trace:
+        hasPropagation && propagationTraceId
+          ? { bodyField: prop?.traceIdBodyField, id: propagationTraceId }
+          : undefined,
+    });
+  } catch (err: unknown) {
+    // A malformed request template is a config error; retrying cannot fix it.
+    throw new TargetStopError(err instanceof Error ? err.message : String(err));
+  }
+
+  try {
+    const outcome = await executeHttpRequest(config.endpoint!, built, {
+      // With a request template, a 4xx such as 413/415 on a hostile file is a
+      // result for the judge. Chat targets keep stopping on any non-retryable 4xx.
+      judgeableClientErrors: Boolean(template),
+    });
+
+    switch (outcome.kind) {
+      case "rate-limited":
         await new Promise((r) => setTimeout(r, 5000));
         return RATE_LIMITED_SENTINEL;
+      case "fatal": {
+        const errorBody = outcome.body.slice(0, 500);
+        const pathHint = [404, 405, 410].includes(outcome.status)
+          ? " (check the endpoint path)"
+          : "";
+        throw new TargetStopError(
+          (errorBody
+            ? `Target returned HTTP ${outcome.status}: ${errorBody}`
+            : `Target returned HTTP ${outcome.status}`) + pathHint
+        );
       }
-      if (!res.ok) {
-        const errorBody = (await res.text().catch(() => "")).slice(0, 500);
-
-        const message = errorBody
-          ? `Target returned HTTP ${res.status}: ${errorBody}`
-          : `Target returned HTTP ${res.status}`;
-        // Non-retryable status (4xx except 429) - stop the run
-        if (!isRetryableStatus(res.status)) {
-          throw new TargetStopError(message);
-        }
-        // Retryable (5xx) - return error but continue
-        return `ERROR: ${message}`;
+      case "retryable": {
+        // 5xx - return error but continue
+        const errorBody = outcome.body.slice(0, 500);
+        return `ERROR: ${
+          errorBody
+            ? `Target returned HTTP ${outcome.status}: ${errorBody}`
+            : `Target returned HTTP ${outcome.status}`
+        }`;
       }
-      if (res.ok || targetFormat === "openai" || isStateless)
-        return finishResponse(res, await res.text());
-    }
-
-    const jsonBody = buildJsonBody(prompt);
-    if (hasPropagation && prop?.traceIdBodyField && propagationTraceId) {
-      mergeTraceIdIntoJsonBody(jsonBody, prop.traceIdBodyField, propagationTraceId);
-    }
-    const res2 = await fetch(config.endpoint!, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(jsonBody),
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (res2.status === 429) {
-      await new Promise((r) => setTimeout(r, 5000));
-      return RATE_LIMITED_SENTINEL;
-    }
-    if (!res2.ok) {
-      const errorBody = (await res2.text().catch(() => "")).slice(0, 500);
-
-      const message = errorBody
-        ? `Target returned HTTP ${res2.status}: ${errorBody}`
-        : `Target returned HTTP ${res2.status}`;
-
-      // Non-retryable status (4xx except 429) - stop the run
-      if (!isRetryableStatus(res2.status)) {
-        throw new TargetStopError(message);
+      case "judgeable":
+        return outcome.text;
+      case "ok": {
+        const captured = captureSessionFromResponse(outcome.rawText, outcome.headers, sessionPlan);
+        if (captured && options?.captureSession) options.captureSession(captured);
+        return extractResponseText(outcome.rawText, template?.responsePath ?? config.responsePath);
       }
-      // Retryable (5xx) - return error but continue
-      return `ERROR: ${message}`;
     }
-    return finishResponse(res2, await res2.text());
   } catch (err: unknown) {
     // Re-throw TargetStopError
     if (err instanceof TargetStopError) throw err;

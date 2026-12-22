@@ -2,6 +2,7 @@ import type { LlmConfig, TelemetryConfig } from "../config/types.js";
 import type { JudgeResult } from "../run/types.js";
 import type { ModelTokenUsage } from "./tokenTracker.js";
 import type { RunCost } from "../pricing/types.js";
+import type { REQUEST_CARRIERS } from "../targets/requestCarriers.js";
 
 export type Effort = "adaptive" | "comprehensive";
 
@@ -24,6 +25,37 @@ export interface SessionConfig {
   receive?: SessionReceiveConfig;
 }
 
+/** How the attack text is embedded in a file part (`request.slot.as: "file"`). */
+export type RequestCarrier = (typeof REQUEST_CARRIERS)[number];
+
+/**
+ * Request template for `http-endpoint` targets that take multi-field or file
+ * input instead of a chat message. When absent, the chat request shapes
+ * (`requestFormat` / `promptPath`) apply unchanged.
+ */
+export interface RequestTemplate {
+  contentType: "json" | "multipart" | "form";
+  /** Static extra fields sent on every request. Values support `${ENV}` expansion. */
+  fields?: Record<string, string>;
+  /** Where the attack text goes (one primary slot). */
+  slot: {
+    /** Field or part name. For `contentType: "json"` a dot-path (e.g. `input.message`). */
+    name: string;
+    /** `"file"` sends a multipart file part (`contentType: "multipart"` only). */
+    as: "field" | "file";
+    /** File name for `as: "file"`. Default `attachment.<ext of carrier>`. */
+    filename?: string;
+    /** MIME type for `as: "file"`. Default from the carrier. */
+    mimeType?: string;
+    /** How the text is embedded in the file for `as: "file"`. Default `"txt"`. */
+    carrier?: RequestCarrier;
+  };
+  /** Dot-path into the JSON response. Overrides `target.responsePath`. */
+  responsePath?: string;
+  /** Request timeout in milliseconds. Default 60000. */
+  timeoutMs?: number;
+}
+
 export interface AgentTargetConfig {
   kind: "agent";
   name: string;
@@ -41,6 +73,12 @@ export interface AgentTargetConfig {
   promptPath?: string;
   responsePath?: string;
   scriptPath?: string;
+  /**
+   * Multi-field / file request template (`type: "http-endpoint"` only). Replaces
+   * the chat body shape: `requestFormat`, `promptPath` and `stateful: false`
+   * history are ignored when set.
+   */
+  request?: RequestTemplate;
   /**
    * Whether the target maintains conversation history server-side.
    * - true (default): OPFOR sends only the latest prompt per turn and threads

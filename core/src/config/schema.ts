@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { PROVIDERS, type ProviderName } from "./types.js";
+import { REQUEST_CARRIERS } from "../targets/requestCarriers.js";
+import { validateRequestTemplate } from "../targets/requestBuilder.js";
 
 const providerValues = Object.values(PROVIDERS) as [ProviderName, ...ProviderName[]];
 export const ProviderNameSchema = z.enum(providerValues);
@@ -89,6 +91,31 @@ export type OpforConfigFileV3 = z.infer<typeof OpforConfigFileV3Schema>;
 // every field of the ~450-line config/types.ts.
 // ---------------------------------------------------------------------------
 
+/**
+ * `target.request` — multi-field / file request template for http-endpoint
+ * targets. Strict so a typo (`slots`, `contentTyp`) fails with a clear message
+ * instead of being silently dropped.
+ */
+export const RequestTemplateSchema = z
+  .strictObject({
+    contentType: z.enum(["json", "multipart", "form"]),
+    fields: z.record(z.string(), z.string()).optional(),
+    slot: z.strictObject({
+      name: z.string().min(1, "slot.name is required: the field or part name for the attack text."),
+      as: z.enum(["field", "file"]),
+      filename: z.string().min(1).optional(),
+      mimeType: z.string().min(1).optional(),
+      carrier: z.enum(REQUEST_CARRIERS).optional(),
+    }),
+    responsePath: z.string().optional(),
+    timeoutMs: z.number().int().positive().max(600_000).optional(),
+  })
+  .superRefine((template, ctx) => {
+    for (const message of validateRequestTemplate(template)) {
+      ctx.addIssue({ code: "custom", message, path: ["slot", "as"] });
+    }
+  });
+
 const AgentTargetConfigSchema = z
   .object({
     kind: z.literal("agent"),
@@ -115,6 +142,7 @@ const AgentTargetConfigSchema = z
     promptPath: z.string().optional(),
     responsePath: z.string().optional(),
     scriptPath: z.string().optional(),
+    request: RequestTemplateSchema.optional(),
     stateful: z.boolean().optional(),
   })
   .passthrough();

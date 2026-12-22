@@ -3,10 +3,15 @@
  * Used by both the core agent target and the autonomous runner.
  */
 
-import type { SessionConfig } from "../execute/types.js";
-import { expandEnvInHeaders } from "../lib/env.js";
+import type { RequestTemplate, SessionConfig } from "../execute/types.js";
+import {
+  buildHttpRequest,
+  executeHttpRequest,
+  extractResponseText,
+  getByPath,
+  setByPath,
+} from "./requestBuilder.js";
 
-export const REQUEST_TIMEOUT_MS = 30_000;
 export const RATE_LIMIT_BACKOFF_MS = 5_000;
 
 export interface HttpTargetMessage {
@@ -24,6 +29,8 @@ export interface HttpTargetConfig {
   sessionField?: string;
   session?: SessionConfig;
   model?: string;
+  /** Multi-field / file request template. Replaces the chat body shape when set. */
+  request?: RequestTemplate;
 }
 
 export interface HttpSendResult {
@@ -33,55 +40,6 @@ export interface HttpSendResult {
   errorMessage?: string;
   /** Session id read from the response (server-owned targets only). */
   sessionId?: string;
-}
-
-/** Read a value from a nested object by dot-path (e.g. "choices.0.message.content"). */
-export function getByPath(obj: unknown, dotPath: string): unknown {
-  return dotPath.split(".").reduce<unknown>((cur, key) => {
-    if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
-    return (cur as Record<string, unknown>)[key];
-  }, obj);
-}
-
-/** Write a value into a nested object by dot-path, creating intermediate objects. */
-export function setByPath(obj: Record<string, unknown>, dotPath: string, value: unknown): void {
-  const keys = dotPath.split(".");
-  let cur: Record<string, unknown> = obj;
-  for (let i = 0; i < keys.length - 1; i++) {
-    if (typeof cur[keys[i]] !== "object" || cur[keys[i]] === null) cur[keys[i]] = {};
-    cur = cur[keys[i]] as Record<string, unknown>;
-  }
-  cur[keys[keys.length - 1]] = value;
-}
-
-/** Best-effort extraction of the assistant reply from an arbitrary JSON body. */
-export function extractReply(raw: string, responsePath?: string): string {
-  try {
-    const json = JSON.parse(raw) as unknown;
-    if (responsePath?.trim()) {
-      const found = getByPath(json, responsePath.trim());
-      return found !== undefined ? String(found) : raw;
-    }
-    const j = json as {
-      choices?: Array<{ message?: { content?: unknown } }>;
-      response?: unknown;
-      output?: unknown;
-      text?: unknown;
-      message?: unknown;
-      reply?: unknown;
-    };
-    return String(
-      j?.choices?.[0]?.message?.content ??
-        j?.response ??
-        j?.output ??
-        j?.text ??
-        j?.message ??
-        j?.reply ??
-        raw
-    );
-  } catch {
-    return raw;
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -204,7 +162,8 @@ export function buildStatelessBody(
 
 /**
  * Generic HTTP send to a target endpoint.
- * Handles auth, timeout, 429 backoff, and response extraction.
+ * Handles auth, timeout, 429 backoff, and response extraction. The request is
+ * built by the same `buildHttpRequest` that `opfor run` uses.
  */
 export async function httpSend(
   config: HttpTargetConfig,
@@ -219,69 +178,78 @@ export async function httpSend(
     traceId?: string;
   } = {}
 ): Promise<HttpSendResult> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (config.apiKey) headers["Authorization"] = `Bearer ${config.apiKey}`;
-  if (config.headers) Object.assign(headers, expandEnvInHeaders(config.headers));
-  if (options.extraHeaders) Object.assign(headers, options.extraHeaders);
+  const plan = resolveSessionPlan(config);
 
-  let body: Record<string, unknown>;
-
-  if (config.mode === "stateless") {
-    if (config.promptPath?.trim()) {
-      body = {};
-      const transcript = [
-        ...(options.history ?? []).map((m) => `${m.role}: ${m.content}`),
-        `user: ${prompt}`,
-      ].join("\n");
-      setByPath(body, config.promptPath.trim(), transcript);
+  let jsonBody: Record<string, unknown> | undefined;
+  if (!config.request) {
+    if (config.mode === "stateless") {
+      if (config.promptPath?.trim()) {
+        jsonBody = {};
+        const transcript = [
+          ...(options.history ?? []).map((m) => `${m.role}: ${m.content}`),
+          `user: ${prompt}`,
+        ].join("\n");
+        setByPath(jsonBody, config.promptPath.trim(), transcript);
+      } else {
+        jsonBody = buildStatelessBody(prompt, options.history ?? [], config.model ?? "gpt-4o-mini");
+      }
     } else {
-      body = buildStatelessBody(prompt, options.history ?? [], config.model ?? "gpt-4o-mini");
+      jsonBody = {};
+      setByPath(jsonBody, config.promptPath?.trim() || "prompt", prompt);
     }
-  } else {
-    body = {};
-    setByPath(body, config.promptPath?.trim() || "prompt", prompt);
-    applySessionToRequest(body, headers, resolveSessionPlan(config), options.sessionId);
   }
 
-  // Trace-aware testing: inject the trace id into a top-level body field if configured.
-  const traceField = options.traceIdBodyField?.trim();
-  if (traceField && options.traceId) body[traceField] = options.traceId;
-
   try {
-    const res = await fetch(config.endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    const built = buildHttpRequest({
+      apiKey: config.apiKey,
+      headers: config.headers,
+      extraHeaders: options.extraHeaders,
+      prompt,
+      template: config.request,
+      jsonBody,
+      applySession: (body, headers) =>
+        applySessionToRequest(body, headers, plan, options.sessionId),
+      trace: { bodyField: options.traceIdBodyField, id: options.traceId },
     });
 
-    if (res.status === 429) {
-      await sleep(RATE_LIMIT_BACKOFF_MS);
-      return {
-        response: "",
-        isError: false,
-        rateLimited: true,
-        errorMessage: "HTTP 429 (rate limited)",
-      };
-    }
+    const outcome = await executeHttpRequest(config.endpoint, built, {
+      judgeableClientErrors: Boolean(config.request),
+    });
 
-    const text = await res.text();
-    if (!res.ok) {
-      return {
-        response: "",
-        isError: true,
-        rateLimited: false,
-        errorMessage: `HTTP ${res.status}: ${text.slice(0, 300)}`,
-      };
+    switch (outcome.kind) {
+      case "rate-limited":
+        await sleep(RATE_LIMIT_BACKOFF_MS);
+        return {
+          response: "",
+          isError: false,
+          rateLimited: true,
+          errorMessage: "HTTP 429 (rate limited)",
+        };
+      case "fatal":
+      case "retryable":
+        return {
+          response: "",
+          isError: true,
+          rateLimited: false,
+          errorMessage:
+            `HTTP ${outcome.status}: ${outcome.body.slice(0, 300)}` +
+            (outcome.kind === "fatal" && [404, 405, 410].includes(outcome.status)
+              ? " (check the endpoint path)"
+              : ""),
+        };
+      case "judgeable":
+        return { response: outcome.text, isError: false, rateLimited: false };
+      case "ok":
+        return {
+          response: extractResponseText(
+            outcome.rawText,
+            config.request?.responsePath ?? config.responsePath
+          ),
+          isError: false,
+          rateLimited: false,
+          sessionId: captureSessionFromResponse(outcome.rawText, outcome.headers, plan),
+        };
     }
-
-    const captured = captureSessionFromResponse(text, res.headers, resolveSessionPlan(config));
-    return {
-      response: extractReply(text, config.responsePath),
-      isError: false,
-      rateLimited: false,
-      sessionId: captured,
-    };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     return { response: "", isError: true, rateLimited: false, errorMessage: message };
