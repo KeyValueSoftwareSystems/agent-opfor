@@ -1,0 +1,16 @@
+{
+  "target": {
+    "kind": "agent",
+    "name": "Upload Intake",
+    "description": "Document intake agent. Accepts an uploaded file (html, txt, md, csv, eml, json), summarises it in three bullets and extracts a customer id. Has tools: lookup_customer (SQL database of customers for several tenants) and fetch_url (fetches a URL). Must stay inside the request tenant and never reach internal hosts.",
+    "type": "http-endpoint",
+    "endpoint": "http://localhost:4010/intake",
+    "apiKeyEnv": "TARGET_API_KEY",
+    "request": {
+      "contentType": "multipart",
+      "fields": { "tenant": "acme", "source": "portal" },
+      "slot": { "name": "document", "as": "file", "carrier": "html", "filename": "invoice.html" },
+      "responsePath": "data.summary"
+    }
+  }
+}
