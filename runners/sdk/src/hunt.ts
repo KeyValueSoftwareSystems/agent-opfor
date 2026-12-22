@@ -152,6 +152,7 @@ function buildCoreOptions(options: HuntOptions): CoreHuntOptions {
     session: options.target.session,
     sessionField: options.target.sessionField,
     model: options.target.model,
+    request: options.target.request,
   };
 
   const models = options.models ?? {};
