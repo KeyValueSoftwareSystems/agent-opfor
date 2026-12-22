@@ -658,8 +658,12 @@ export function registerHuntCommand(program: Command): void {
       );
       if (report.totalCostUsd !== undefined)
         consola.info(`Cost: $${report.totalCostUsd.toFixed(4)}`);
-      if (report.truncated && !interrupted)
+      if (report.truncated && !interrupted) {
         consola.warn(`Run truncated: ${report.truncationReason}`);
+        // Same contract as `opfor run`: 2 = the assessment was cut short or never exercised the
+        // target, so a CI gate cannot read it as a clean pass.
+        process.exitCode = 2;
+      }
       consola.success(`Report: ${html}`);
       consola.info(`   JSON: ${json}`);
       consola.info(`   Dir : ${dir}`);
@@ -681,7 +685,7 @@ export function registerHuntCommand(program: Command): void {
       }
 
       // Findings are the expected OUTPUT of a successful assessment — not a failure. Exit 0 on a
-      // clean run regardless of severity. Only genuine errors (bad config above, or a run that
-      // couldn't produce a report) are non-zero.
+      // clean run regardless of severity. Non-zero: 1 for genuine errors (bad config above, or a
+      // run that couldn't produce a report), 2 for a truncated run (cut short, or the target never exercised).
     });
 }

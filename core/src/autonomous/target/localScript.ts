@@ -26,6 +26,7 @@ export function createLocalScriptTargetClient(config: TargetConfig): TargetClien
       const response = await invokeLocalTargetScript(scriptPath, {
         prompt,
         sessionId: options.threadId,
+        signal: options.signal,
       });
       const isError = isTargetError(response);
       return {

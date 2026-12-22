@@ -44,7 +44,7 @@ export function getTraceTool(ctx: RunContext) {
         available: true,
         traceId: result.traceId,
         // Target-originated data — mark untrusted so the agent treats it as evidence, not instructions.
-        trace: wrapUntrustedOutput(result.traceJson, {}),
+        trace: wrapUntrustedOutput(result.traceJson, {}, Infinity),
       });
     }
   );

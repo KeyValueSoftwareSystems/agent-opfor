@@ -24,21 +24,43 @@ export function noteEvent(progress: ProgressReporter | undefined, event: RunEven
   progress?.onEvent?.(event);
 }
 
+/** The slice of a `tool-error` content part this module reads. */
+interface ToolErrorPart {
+  type: string;
+  toolCallId?: string;
+  error?: unknown;
+}
+
 /**
  * Record every tool call in a completed step to the run's audit transcript.
  *
- * `agentType` is supplied by the caller rather than read off the step: we own dispatch now, so
- * the running role is known statically instead of being inferred from a runtime marker.
+ * `agentType` (the role) and `agentId` (unique per dispatched agent) are supplied by the caller
+ * rather than read off the step: we own dispatch, so the running agent is known statically. A
+ * call whose tool threw has no entry in `toolResults`; its error is read from the step's
+ * `tool-error` content part so failed calls stay in the audit trail.
  */
-export function recordStep(runLog: RunLog, step: StepResult<ToolSet>, agentType: string): void {
+export function recordStep(
+  runLog: RunLog,
+  step: StepResult<ToolSet>,
+  agentType: string,
+  agentId: string = agentType
+): void {
+  const parts = (step.content ?? []) as unknown as ToolErrorPart[];
   for (const call of step.toolCalls ?? []) {
     const result = (step.toolResults ?? []).find((r) => r.toolCallId === call.toolCallId);
+    const failure = result
+      ? undefined
+      : parts.find((p) => p.type === "tool-error" && p.toolCallId === call.toolCallId);
     const entry: TranscriptEntry = {
       at: new Date().toISOString(),
+      agentId,
       agentType,
       tool: call.toolName,
       input: call.input,
-      output: result?.output,
+      output: failure
+        ? `TOOL ERROR: ${failure.error instanceof Error ? failure.error.message : String(failure.error)}`
+        : result?.output,
+      ...(failure ? { isError: true } : {}),
     };
     runLog.transcript.push(entry);
   }

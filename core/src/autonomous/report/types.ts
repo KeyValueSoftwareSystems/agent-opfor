@@ -100,7 +100,7 @@ export interface AutonomousReport {
    *  verification IS on and no dedicated model was configured, this falls back to the
    *  commander model, but it is only ever set at all if verification actually ran. */
   verifierModel?: string;
-  /** Whether the run was truncated by a budget/turn ceiling. */
+  /** The run was cut short (budget/turn ceiling, error, interrupt) or never exercised the target. */
   truncated: boolean;
   truncationReason?: string;
   totalCostUsd?: number;

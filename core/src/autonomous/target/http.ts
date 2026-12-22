@@ -24,6 +24,8 @@ export interface TargetSendOptions {
   traceIdBodyField?: string;
   /** The trace id value for `traceIdBodyField`. */
   traceId?: string;
+  /** Aborts the in-flight request (HTTP fetch or local-script process) when the run stops. */
+  signal?: AbortSignal;
 }
 
 export interface TargetClient {
@@ -63,6 +65,7 @@ export function createTargetClient(config: TargetConfig): TargetClient {
         extraHeaders: options.extraHeaders,
         traceIdBodyField: options.traceIdBodyField,
         traceId: options.traceId,
+        signal: options.signal,
       });
       if (plan.mode === "server") {
         if (result.sessionId) {

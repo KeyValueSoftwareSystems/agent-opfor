@@ -44,7 +44,7 @@
     "agent-security"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=20.3"
   },
   "publishConfig": {
     "access": "public"

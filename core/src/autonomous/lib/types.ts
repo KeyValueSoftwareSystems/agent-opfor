@@ -68,7 +68,7 @@ export interface HuntOptions {
   scoutModel: string;
   /** Max parallel operator subagents the commander should dispatch. */
   maxOperators: number;
-  /** Hard ceiling on SDK agentic turns. */
+  /** Step ceiling for the commander's agent loop. */
   maxTurns: number;
   /**
    * Per-thread depth SAFETY CEILING (sends are refused past this). A runaway backstop,

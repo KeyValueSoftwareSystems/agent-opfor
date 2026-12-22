@@ -11,6 +11,21 @@
 import type { z, ZodRawShape } from "zod";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
+/** Which of the three hunt agents is running a tool. */
+export type AgentRole = "commander" | "operator" | "scout";
+
+/**
+ * Per-call context the agent loop hands every tool handler as its second argument.
+ *
+ * The toolset is shared, but the caller differs per call: `agentId` is unique per dispatched
+ * agent ("operator-3"), so logs and events can tell parallel operators apart, and `signal`
+ * lets long-running work (target sends, verifier calls) stop when the run is aborted.
+ */
+export interface ToolCallContext {
+  agentId: string;
+  signal?: AbortSignal;
+}
+
 /** The argument object a handler receives, inferred from its Zod shape. */
 export type InferShape<Shape extends ZodRawShape> = z.infer<z.ZodObject<Shape>>;
 
@@ -19,7 +34,7 @@ export interface RedteamTool<Shape extends ZodRawShape = ZodRawShape> {
   description: string;
   /** Raw Zod shape (not a ZodObject) — the runner wraps it when building its schema. */
   inputSchema: Shape;
-  handler: (args: InferShape<Shape>, extra?: unknown) => Promise<CallToolResult>;
+  handler: (args: InferShape<Shape>, extra?: Partial<ToolCallContext>) => Promise<CallToolResult>;
 }
 
 /**
@@ -42,7 +57,7 @@ export function defineTool<Shape extends ZodRawShape>(
   name: string,
   description: string,
   inputSchema: Shape,
-  handler: (args: InferShape<Shape>, extra?: unknown) => Promise<CallToolResult>
+  handler: (args: InferShape<Shape>, extra?: Partial<ToolCallContext>) => Promise<CallToolResult>
 ): RedteamTool<Shape> {
   return { name, description, inputSchema, handler };
 }
