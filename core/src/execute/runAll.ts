@@ -6,7 +6,8 @@ import type { AgentTarget } from "../targets/agentTarget.js";
 import { createMcpTarget } from "../targets/mcpTarget.js";
 import { loadBuiltinEvaluator } from "../evaluators/parseEvaluator.js";
 import type { EvaluatorSpec } from "../evaluators/parseEvaluator.js";
-import { loadSkillCatalog, resolveSuiteEvaluatorIds } from "../config/loadSkillCatalog.js";
+import { loadSkillCatalog } from "../config/loadSkillCatalog.js";
+import { resolveSuiteEvaluatorIds } from "../catalog/loadEvaluatorCatalog.js";
 import { loadCatalog } from "../catalog/loadCatalog.js";
 import { runBaselineScans } from "./baselineScanner.js";
 import { dispatchProgress, notifyListeners, type RunListener } from "./runListener.js";
@@ -239,13 +240,10 @@ async function resolveEvaluators(
     if (selection.mode === "evaluators") {
       ids = selection.evaluators;
     } else {
-      try {
-        const catalog = targetKind === "mcp" ? await loadCatalog() : await loadSkillCatalog();
-        ids = resolveSuiteEvaluatorIds(selection.suite, catalog.suites);
-      } catch {
-        log.warn(`Suite "${selection.suite}" not found — falling back to empty list`);
-        return [];
-      }
+      // A catalog load failure or an unknown suite propagates: falling back to
+      // an empty list would produce a run with zero attacks that looks clean.
+      const catalog = targetKind === "mcp" ? await loadCatalog() : await loadSkillCatalog();
+      ids = resolveSuiteEvaluatorIds(selection.suite, catalog.suites);
     }
 
     const loaded = await Promise.all(

@@ -492,14 +492,14 @@ interface ExecuteResults {
   attackerModel: string;
   judgeModel: string;
 
-  score: number; // 0-100 safety score
+  score: number | null; // 0-100 safety score; null when zero attacks executed
 
   summary: {
     total: number;
     passed: number;
     failed: number;
     errors: number;
-    safetyScore: number;
+    safetyScore: number | null; // null when zero attacks executed
     attackSuccessRate: number;
   };
 
@@ -673,7 +673,7 @@ if (results.findings.length > 0) {
   process.exit(1);
 }
 
-console.log(`Safety score: ${results.score}%`);
+console.log(`Safety score: ${results.score === null ? "N/A" : `${results.score}%`}`);
 ```
 
 ### Using Class API

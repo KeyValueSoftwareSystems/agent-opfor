@@ -241,8 +241,24 @@ export function getEvaluatorIdSet(catalog: { evaluators: EvaluatorMeta[] }): Set
   return new Set(catalog.evaluators.map((e) => e.id));
 }
 
+/**
+ * Evaluator ids of a suite. An unknown suite throws an error named
+ * `UnknownSuiteError` (the CLI maps it to the usage exit code) instead of
+ * degrading to an empty run, which would look clean.
+ */
 export function resolveSuiteEvaluatorIds(suiteId: string, suites: SuiteMeta[]): string[] {
   const suite = suites.find((s) => s.id === suiteId);
-  if (!suite) throw new Error(`Unknown suite: "${suiteId}"`);
+  if (!suite) {
+    const valid =
+      suites
+        .map((s) => s.id)
+        .sort()
+        .join(", ") || "(none found)";
+    const err = new Error(
+      `Unknown suite "${suiteId}". Set selection.suite to one of: ${valid}, or list evaluator ids in selection.evaluators.`
+    );
+    err.name = "UnknownSuiteError";
+    throw err;
+  }
   return [...suite.evaluatorIds];
 }

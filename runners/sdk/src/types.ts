@@ -209,13 +209,15 @@ export interface RunResults {
   effort: Effort;
   attackerModel: string;
   judgeModel: string;
-  score: number;
+  /** 0-100 safety score; `null` when the run executed zero attacks. */
+  score: number | null;
   summary: {
     total: number;
     passed: number;
     failed: number;
     errors: number;
-    safetyScore: number;
+    /** `null` when the run executed zero attacks. */
+    safetyScore: number | null;
     attackSuccessRate: number;
     /** Wall-clock time for the whole run, from the first evaluator to the last. */
     durationMs?: number;

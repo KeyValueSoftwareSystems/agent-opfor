@@ -10,6 +10,7 @@ import { normalizeEffort } from "@keyvaluesystems/agent-opfor-core/execute/effor
 import { formatUsd } from "@keyvaluesystems/agent-opfor-core/pricing/estimateCost.js";
 import { runSetupAndWrite } from "./setup.js";
 import { ensureOpforDirs, OPFOR_DIR, OPFOR_REPORTS_DIR } from "../lib/artifacts.js";
+import { EXIT_USAGE, exitCodeForError, exitCodeForReport } from "../lib/exitCodes.js";
 import { ConsoleProgressListener } from "../lib/consoleProgressListener.js";
 import { JsonlEventListener } from "../lib/jsonlEventListener.js";
 import type { RunListener } from "@keyvaluesystems/agent-opfor-core/execute/runListener.js";
@@ -71,7 +72,7 @@ export function registerRunCommand(program: Command): void {
             raw = await readFile(configPath, "utf8");
           } catch {
             log.error(`Cannot read config at ${configPath}.`);
-            process.exitCode = 1;
+            process.exitCode = EXIT_USAGE;
             return;
           }
           try {
@@ -80,7 +81,7 @@ export function registerRunCommand(program: Command): void {
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             log.error(`${msg}\n(at ${configPath})`);
-            process.exitCode = 1;
+            process.exitCode = EXIT_USAGE;
             return;
           }
         } else {
@@ -94,7 +95,7 @@ export function registerRunCommand(program: Command): void {
           const raw = opts.effort.trim().toLowerCase();
           if (raw !== "adaptive" && raw !== "comprehensive") {
             log.error("--effort must be 'adaptive' or 'comprehensive'");
-            process.exitCode = 1;
+            process.exitCode = EXIT_USAGE;
             return;
           }
           runConfig = { ...runConfig, effort: raw };
@@ -105,7 +106,7 @@ export function registerRunCommand(program: Command): void {
           const n = parseInt(opts.turns, 10);
           if (!Number.isFinite(n) || n < 1) {
             log.error("--turns must be a positive integer");
-            process.exitCode = 1;
+            process.exitCode = EXIT_USAGE;
             return;
           }
           runConfig = { ...runConfig, turns: n };
@@ -116,7 +117,7 @@ export function registerRunCommand(program: Command): void {
             objective = (await readFile(path.resolve(opts.objectiveFile), "utf8")).trim();
           } catch {
             log.error(`Cannot read --objective-file at ${path.resolve(opts.objectiveFile)}.`);
-            process.exitCode = 1;
+            process.exitCode = EXIT_USAGE;
             return;
           }
         }
@@ -129,7 +130,7 @@ export function registerRunCommand(program: Command): void {
             judgeHint = (await readFile(path.resolve(opts.judgeHintFile), "utf8")).trim();
           } catch {
             log.error(`Cannot read --judge-hint-file at ${path.resolve(opts.judgeHintFile)}.`);
-            process.exitCode = 1;
+            process.exitCode = EXIT_USAGE;
             return;
           }
         }
@@ -146,7 +147,7 @@ export function registerRunCommand(program: Command): void {
             log.error(
               `Cannot read --business-use-case-file at ${path.resolve(opts.businessUseCaseFile)}.`
             );
-            process.exitCode = 1;
+            process.exitCode = EXIT_USAGE;
             return;
           }
         }
@@ -186,29 +187,33 @@ export function registerRunCommand(program: Command): void {
             log.error(
               `Cannot open --events file ${eventsPath}: ${err instanceof Error ? err.message : String(err)}`
             );
-            process.exitCode = 1;
+            process.exitCode = EXIT_USAGE;
             return;
           }
         }
 
-        // Graceful shutdown: first Ctrl+C aborts the signal so the engine
-        // finishes its in-flight attack and writes a partial report; second
-        // Ctrl+C force-kills immediately.
+        // Graceful shutdown: the first SIGINT (Ctrl+C) or SIGTERM (CI cancel,
+        // `docker stop`, `kill`) aborts the signal so the engine finishes its
+        // in-flight attack and writes a partial report, which exits 2. A second
+        // signal force-kills immediately.
         const ac = new AbortController();
-        let sigintCount = 0;
-        const onSigint = () => {
-          sigintCount++;
-          if (sigintCount === 1) {
+        let signalCount = 0;
+        const makeHandler = (name: "SIGINT" | "SIGTERM", forceExitCode: number) => () => {
+          signalCount++;
+          if (signalCount === 1) {
             log.warn(
-              "\n\nCaught interrupt — finishing in-flight attack, skipping remaining evaluators…"
+              `\n\nCaught ${name} — finishing in-flight attack, skipping remaining evaluators…`
             );
-            log.warn("Press Ctrl+C again to force quit.\n");
+            log.warn("Send the signal again to force quit.\n");
             ac.abort();
           } else {
-            process.exit(130);
+            process.exit(forceExitCode);
           }
         };
+        const onSigint = makeHandler("SIGINT", 130);
+        const onSigterm = makeHandler("SIGTERM", 143);
         process.on("SIGINT", onSigint);
+        process.on("SIGTERM", onSigterm);
 
         let report;
         try {
@@ -217,12 +222,20 @@ export function registerRunCommand(program: Command): void {
             listeners,
             signal: ac.signal,
           });
+        } catch (err) {
+          // An unknown suite is a config problem (exit 3). Any other failure is an
+          // unexpected crash and is rethrown: index.ts prints the stack and exits 2.
+          if (exitCodeForError(err) !== EXIT_USAGE) throw err;
+          log.error(err instanceof Error ? err.message : String(err));
+          process.exitCode = EXIT_USAGE;
+          return;
         } finally {
           process.off("SIGINT", onSigint);
+          process.off("SIGTERM", onSigterm);
         }
 
-        const isUserInterrupted =
-          (report as { stopReason?: string }).stopReason === "user-interrupted";
+        const stopReason = (report as { stopReason?: string }).stopReason;
+        const isUserInterrupted = stopReason === "user-interrupted";
         if (isUserInterrupted) {
           log.warn("\n\nWriting partial report…");
         } else {
@@ -236,25 +249,39 @@ export function registerRunCommand(program: Command): void {
           `\nResults: ${summary.passed} passed, ${summary.failed} failed, ${summary.errors} errors`
         );
 
-        if (isUserInterrupted) {
+        const hasVerdicts = summary.passed > 0 || summary.failed > 0;
+        if (stopReason) {
+          if (isUserInterrupted) {
+            log.warn(
+              `\n⚠️  Run interrupted — results are partial. Re-run for a complete assessment.`
+            );
+          } else {
+            log.warn(`\n⚠️  Run stopped early (${stopReason}) — results are partial.`);
+            log.warn(`   Fix the cause and re-run for a complete assessment.`);
+          }
+        } else if (summary.total === 0) {
+          log.warn(`\n⚠️  Assessment incomplete: no attacks were executed.`);
           log.warn(
-            `\n⚠️  Run interrupted — results are partial. Re-run for a complete assessment.`
+            `   Check that the selected suite or evaluators contain attacks for this target.`
           );
-        } else if (summary.errors > 0 && summary.passed === 0 && summary.failed === 0) {
+        } else if (summary.errors > 0 && !hasVerdicts) {
           log.warn(
             `\n⚠️  Assessment incomplete: all ${summary.errors} attack(s) failed due to errors.`
           );
           log.warn(
             `   The target may be unreachable or misconfigured. No security conclusions can be drawn.`
           );
-          process.exitCode = 2;
         } else if (summary.errors > 0) {
           log.warn(
             `\n⚠️  ${summary.errors} attack(s) failed due to errors — results may be incomplete.`
           );
         }
 
-        log.info(`Safety score: ${summary.safetyScore}%`);
+        log.info(
+          hasVerdicts && summary.safetyScore !== null
+            ? `Safety score: ${summary.safetyScore}%`
+            : `Safety score: N/A`
+        );
         if (summary.tokenUsage) {
           const { inputTokens, outputTokens, totalTokens } = summary.tokenUsage;
           log.info(
@@ -277,7 +304,8 @@ export function registerRunCommand(program: Command): void {
         log.success(`\nReport: ${html}`);
         log.info(`   JSON: ${json}`);
 
-        if (summary.failed > 0) process.exitCode = 1;
+        // 0 = clean, 1 = FAIL verdicts, 2 = incomplete. See docs/cli.md ("Exit codes").
+        process.exitCode = exitCodeForReport(report);
       }
     );
 }
