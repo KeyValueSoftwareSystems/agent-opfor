@@ -42,6 +42,7 @@ function ctxWith(): RunContext {
     budget: new BudgetGuard({ maxThreadTurns: 25 }),
     sessionGate: new SessionGate(),
     verifyEnabled: false,
+    telemetryCaps: { grounding: false, propagation: false, enrichment: false },
   };
 }
 

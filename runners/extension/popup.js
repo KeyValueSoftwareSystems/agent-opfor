@@ -1482,7 +1482,8 @@ function toReportViewModel(report) {
       passed: summary.passed,
       failed: summary.failed,
       errors: summary.cancelled || 0,
-      safetyScore: summary.safetyScore ?? 0,
+      // null is kept: the shared renderer shows it as N/A.
+      safetyScore: summary.safetyScore ?? null,
       attackSuccessRate: summary.attackSuccessRate ?? 0,
       tokenUsage: summary.tokenUsage,
       cost: summary.cost,

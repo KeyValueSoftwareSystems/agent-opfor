@@ -584,5 +584,6 @@ Notes:
 - An incomplete run (`2`) takes precedence over findings (`1`). A partial run cannot show that no finding exists, so it never returns `0`, even when no FAIL verdict was recorded before it stopped.
 - A partial report is still written for interrupted and early-stopped runs.
 - `SIGTERM` behaves like the first `SIGINT`: the in-flight attack finishes, a partial report is written, and the process exits `2`. A second signal force-quits (`130` for SIGINT, `143` for SIGTERM).
-- A run with zero executed attacks reports a safety score of `N/A` in the console and HTML report.
+- A run with no PASS or FAIL verdict (zero executed attacks, or every attack errored) reports a safety score of `N/A` in the console and HTML report, and `safetyScore: null` in the JSON report.
+- `opfor hunt` and `opfor setup` use the same mapping for errors thrown out of the command: a usage error exits `3`, and a crash or aborted prompt exits `2` (it was `1` before). Hunt result codes are listed in the [hunt guide](hunt.md).
 - An unknown `selection.suite` stops the run before any attack and the error lists the valid suite ids.

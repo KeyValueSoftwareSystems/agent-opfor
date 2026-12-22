@@ -77,7 +77,8 @@ export interface ReportViewModel {
     passed: number;
     failed: number;
     errors: number;
-    safetyScore: number;
+    /** `null` when the run executed zero attacks. */
+    safetyScore: number | null;
     attackSuccessRate: number;
     tokenUsage?: { inputTokens: number; outputTokens: number; totalTokens: number };
     /** Same tokens as `tokenUsage`, split by the model that spent them. */

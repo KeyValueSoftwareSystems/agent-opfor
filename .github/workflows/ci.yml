@@ -94,6 +94,9 @@ jobs:
       - name: Core tests
         run: npm test --workspace=@keyvaluesystems/agent-opfor-core
 
+      - name: CLI tests
+        run: npm test --workspace=@keyvaluesystems/agent-opfor-cli
+
       - name: SDK tests
         run: npm test --workspace=@keyvaluesystems/agent-opfor-sdk
 

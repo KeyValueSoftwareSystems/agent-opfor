@@ -314,7 +314,11 @@ export interface UnifiedRunReport {
     passed: number;
     failed: number;
     errors: number;
-    safetyScore: number;
+    /**
+     * Severity-weighted pass percentage (0-100). `null` when the run executed
+     * zero attacks, so nothing was tested and no safety claim is made.
+     */
+    safetyScore: number | null;
     attackSuccessRate: number;
     tokenUsage?: { inputTokens: number; outputTokens: number; totalTokens: number };
     /** Same tokens as `tokenUsage`, split by the model that spent them. */
