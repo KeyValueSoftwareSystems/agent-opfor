@@ -217,8 +217,10 @@ provider's env var:
 
 ```bash
 export ANTHROPIC_API_KEY=...
-opfor hunt --brain-base-url https://your-gateway.example.com --endpoint … --objective "…"
+opfor hunt --brain-base-url https://your-gateway.example.com/v1 --endpoint … --objective "…"
 ```
+
+For the `anthropic` provider the base URL is passed to the SDK unchanged, so it must include the `/v1` path segment (for example `https://api.anthropic.com/v1`).
 
 The credential actually in use is printed at startup (`Authenticating via: …`) and shown on the `--ui` setup form.
 

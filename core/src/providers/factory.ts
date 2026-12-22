@@ -95,7 +95,10 @@ const providerRegistryData = {
     defaultModel: "claude-3-5-haiku-20241022",
     envVar: "ANTHROPIC_API_KEY",
     capabilities: { supportsJsonMode: false, requiresBaseURL: false },
-    build: ({ apiKey, model }): LanguageModel => createAnthropic({ apiKey })(model),
+    // A gateway/proxy base URL is honoured and passed to the SDK unchanged. It must include the
+    // /v1 path segment (e.g. https://api.anthropic.com/v1, or a gateway path ending in /v1).
+    build: ({ apiKey, model, baseURL }): LanguageModel =>
+      createAnthropic({ apiKey, baseURL: baseURL || undefined })(model),
   },
   groq: {
     displayName: "Groq",
