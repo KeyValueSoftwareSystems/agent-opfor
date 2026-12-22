@@ -564,7 +564,7 @@ Some agents take a file upload or several input fields instead of a chat message
 
 If `responsePath` points at an object or array, the response is passed to the judge as JSON text.
 
-> `request` is read by `opfor run` today. `opfor hunt --target-config` does not carry it yet.
+> `opfor hunt --target-config` carries `request` too. See [Non-chat targets](hunt.md#non-chat-targets-request-template) in the hunt guide.
 
 ---
 
