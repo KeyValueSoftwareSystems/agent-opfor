@@ -1,15 +1,14 @@
 // Trace-aware grounding for `opfor hunt`: fetch + curate historic production traces
 // before the commander plans, so attack generation is grounded in real user flows.
 // Reuses the run engine's telemetry curation wholesale — this only supplies the model
-// handle (hunt's brain is the Claude Agent SDK, which does not build a plain model).
+// handle, built from the same brain config (provider, key env, base URL) the agents use.
 
 import type { LanguageModel } from "ai";
-import { createAnthropic } from "@ai-sdk/anthropic";
 import type { HuntOptions } from "./types.js";
 import type { TelemetryConfig, TelemetryPropagationConfig } from "../../config/types.js";
 import type { RunLog, ThreadState } from "../state/runLog.js";
 import type { TargetClient } from "../target/http.js";
-import { resolveModelId } from "./models.js";
+import { brainLlmConfig } from "./models.js";
 import { createModel } from "../../providers/factory.js";
 import { getAdapter } from "../../telemetry/adapter.js";
 import { runSetupTraceCuration } from "../../telemetry/curation.js";
@@ -18,30 +17,23 @@ import { expandEnvInHeaders } from "../../lib/env.js";
 import { log } from "../../lib/logger.js";
 
 /**
- * Build a plain Vercel-AI model for the curator/summarizer LLM.
- *
- * `createAnthropic` needs a literal API key, which hunt's subscription/OAuth auth paths
- * don't expose. Two modes are supported:
- *  - direct key: `ANTHROPIC_API_KEY`
- *  - gateway:    `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`
- * Returns `undefined` when neither is available (subscription/OAuth-only) so the caller
- * can skip grounding rather than fail the run.
+ * Build the curator/summarizer model from the hunt's brain config, so it uses the same provider,
+ * key env var and base URL as the agents. Returns `undefined` (after logging why) when the model
+ * cannot be built, e.g. the key env var is unset, so the caller skips grounding instead of
+ * failing the run.
  */
-export function buildCuratorModel(commanderModel: string): LanguageModel | undefined {
-  const modelId = resolveModelId(commanderModel);
-
-  if (process.env.ANTHROPIC_API_KEY?.trim()) {
-    return createModel({ provider: "anthropic", model: modelId, apiKeyEnv: "ANTHROPIC_API_KEY" });
+export function buildCuratorModel(
+  options: Pick<HuntOptions, "brain" | "commanderModel">
+): LanguageModel | undefined {
+  try {
+    return createModel(brainLlmConfig(options.brain, options.commanderModel));
+  } catch (err) {
+    log.info(
+      `\n[telemetry] Skip trace grounding: the curator LLM could not be built (${err instanceof Error ? err.message : String(err)}). ` +
+        `It uses the hunt brain config (--brain-provider / --brain-key-env / --brain-base-url). Hunt continues ungrounded.\n`
+    );
+    return undefined;
   }
-
-  const baseURL = process.env.ANTHROPIC_BASE_URL?.trim();
-  const authToken = process.env.ANTHROPIC_AUTH_TOKEN?.trim();
-  if (baseURL && authToken) {
-    // The factory's anthropic entry sets no baseURL, so build the gateway case directly.
-    return createAnthropic({ apiKey: authToken, baseURL })(modelId);
-  }
-
-  return undefined;
 }
 
 /**
@@ -57,15 +49,8 @@ export async function curateHuntTracesIfConfigured(
   if (!telemetry || telemetry.provider === "none") return undefined;
   if (!getAdapter(telemetry.provider)) return undefined;
 
-  const model = buildCuratorModel(options.commanderModel);
-  if (!model) {
-    log.info(
-      `\n[telemetry] Skip trace grounding: the curator LLM needs an Anthropic API key ` +
-        `(ANTHROPIC_API_KEY, or ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN for a gateway). ` +
-        `A subscription/OAuth login can drive the hunt but not the curator. Hunt continues ungrounded.\n`
-    );
-    return undefined;
-  }
+  const model = buildCuratorModel(options);
+  if (!model) return undefined;
 
   try {
     return await runSetupTraceCuration({

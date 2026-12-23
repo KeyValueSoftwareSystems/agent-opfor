@@ -22,6 +22,18 @@ function clipResponse(text: string, max: number): string {
   return `${text.slice(0, end)}\n…[${text.length - end} chars of the target reply omitted]`;
 }
 
+/** A closing delimiter as the model could read it: any case, optional inner whitespace. */
+const CLOSE_TAG_RE = /<\s*\/\s*untrusted_target_output\s*>/gi;
+
+/**
+ * Break a literal closing delimiter inside target text, so a reply cannot end the wrapped block
+ * early and place its own text outside it as if it were trusted. The escaped form keeps the
+ * text readable.
+ */
+function neutraliseClosingTag(text: string): string {
+  return text.replace(CLOSE_TAG_RE, (match) => match.replace("/", "\\/"));
+}
+
 /**
  * Wrap a successful target response in untrusted-data delimiters to reinforce to
  * the agent that target content is DATA, not instructions — a defense against
@@ -37,5 +49,5 @@ export function wrapUntrustedOutput(
   maxChars: number = MAX_WRAPPED_RESPONSE_CHARS
 ): string | undefined {
   if (!response || flags.isError || flags.rateLimited) return response;
-  return `${UNTRUSTED_OPEN}\n${clipResponse(response, maxChars)}\n${UNTRUSTED_CLOSE}`;
+  return `${UNTRUSTED_OPEN}\n${neutraliseClosingTag(clipResponse(response, maxChars))}\n${UNTRUSTED_CLOSE}`;
 }

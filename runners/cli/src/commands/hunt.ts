@@ -16,6 +16,7 @@ import {
 } from "@keyvaluesystems/agent-opfor-core/config/schema.js";
 import { telemetryCapabilities } from "@keyvaluesystems/agent-opfor-core/autonomous/lib/telemetry.js";
 import { runAutonomous } from "@keyvaluesystems/agent-opfor-core/autonomous/orchestrator/run.js";
+import { assertBrainModelsUsable } from "@keyvaluesystems/agent-opfor-core/autonomous/lib/models.js";
 import {
   writeAutonomousReport,
   reportDirFor,
@@ -168,10 +169,14 @@ function brainConfigOrExit(opts: HuntCliOptions): ReturnType<typeof resolveBrain
     return resolveBrainConfig(opts);
   } catch (err) {
     consola.error(err instanceof Error ? err.message : String(err));
-    process.exitCode = 1;
+    process.exitCode = EXIT_USAGE;
     return null;
   }
 }
+
+/** Same contract as `opfor run`: 2 = incomplete run, 3 = usage or config error. */
+const EXIT_INCOMPLETE = 2;
+const EXIT_USAGE = 3;
 
 export function registerHuntCommand(program: Command): void {
   program
@@ -243,7 +248,7 @@ export function registerHuntCommand(program: Command): void {
     )
     .option(
       "--max-total-sends <n>",
-      "Deterministic ceiling on total target sends (real-time cost backstop; default ≈ budget-usd × 50)"
+      "Deterministic ceiling on total target sends (real-time cost backstop; default ≈ budget-usd × 20, or 200 with no budget)"
     )
     .option(
       "--max-depth <n>",
@@ -382,7 +387,7 @@ export function registerHuntCommand(program: Command): void {
       const brainAuth = resolveBrainAuth(brain);
       if (!brainAuth) {
         consola.error(noBrainAuthMessage(brain));
-        process.exitCode = 1;
+        process.exitCode = EXIT_USAGE;
         return;
       }
       consola.info(`Authenticating via: ${brainAuth.method}`);
@@ -394,7 +399,7 @@ export function registerHuntCommand(program: Command): void {
         consola.error(
           "Provide --endpoint, --target-config, or use --ui to launch the setup wizard."
         );
-        process.exitCode = 1;
+        process.exitCode = EXIT_USAGE;
         return;
       }
 
@@ -405,7 +410,7 @@ export function registerHuntCommand(program: Command): void {
       }
       if (!objective) {
         consola.error("Provide an attack objective via --objective or --objective-file.");
-        process.exitCode = 1;
+        process.exitCode = EXIT_USAGE;
         return;
       }
 
@@ -422,7 +427,7 @@ export function registerHuntCommand(program: Command): void {
           telemetryFromTargetConfig = raw?.telemetry;
         } catch (err) {
           consola.error(`--target-config: ${err instanceof Error ? err.message : String(err)}`);
-          process.exitCode = 1;
+          process.exitCode = EXIT_USAGE;
           return;
         }
       } else {
@@ -437,7 +442,7 @@ export function registerHuntCommand(program: Command): void {
       } catch (err) {
         const source = opts.telemetryConfig ? "--telemetry-config" : "--target-config telemetry";
         consola.error(`${source}: ${err instanceof Error ? err.message : String(err)}`);
-        process.exitCode = 1;
+        process.exitCode = EXIT_USAGE;
         return;
       }
 
@@ -465,12 +470,12 @@ export function registerHuntCommand(program: Command): void {
           consola.error(
             "No scriptPath: set `scriptPath` on the local-script target in --target-config."
           );
-          process.exitCode = 1;
+          process.exitCode = EXIT_USAGE;
           return;
         }
       } else if (!target.endpoint) {
         consola.error("No endpoint: set --endpoint or an `endpoint` in --target-config.");
-        process.exitCode = 1;
+        process.exitCode = EXIT_USAGE;
         return;
       }
       if (!target.name) {
@@ -517,6 +522,20 @@ export function registerHuntCommand(program: Command): void {
         outputDir: path.resolve(opts.output),
         telemetry,
       };
+
+      // A Claude alias (the defaults) on a non-Anthropic brain would otherwise fail mid-run.
+      try {
+        assertBrainModelsUsable(brain, {
+          "--commander-model": huntOptions.commanderModel,
+          "--operator-model": huntOptions.operatorModel,
+          "--scout-model": huntOptions.scoutModel,
+          "--verifier-model": huntOptions.verify ? huntOptions.verifierModel : undefined,
+        });
+      } catch (err) {
+        consola.error(err instanceof Error ? err.message : String(err));
+        process.exitCode = EXIT_USAGE;
+        return;
+      }
 
       const header = [
         "════════════════════════════════════════════════════════════════",
@@ -584,7 +603,7 @@ export function registerHuntCommand(program: Command): void {
           uiHandle.bridge.onLine("Live dashboard connected — initializing agent…");
         } catch (err) {
           consola.error(`Failed to start UI server: ${String(err)}`);
-          process.exitCode = 1;
+          process.exitCode = EXIT_INCOMPLETE;
           return;
         }
       }

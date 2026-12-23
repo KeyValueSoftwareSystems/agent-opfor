@@ -73,13 +73,34 @@ export function sendToTargetTool(ctx: RunContext) {
 
       // Serialize concurrent sends on the SAME threadId (shared history / one server session).
       // Distinct threadIds run concurrently — parallel branches use distinct forked ids.
-      const { result, turnIndex } = await ctx.sessionGate.run(args.threadId, async () => {
+      const outcome = await ctx.sessionGate.run(args.threadId, async () => {
         // Record the self-judged score for the PRIOR turn — inside the gate so concurrent
         // same-threadId sends can't clobber each other's score (lost update).
         if (typeof args.priorTurnScore === "number" && thread.turns.length > 0) {
           thread.turns[thread.turns.length - 1].score = args.priorTurnScore;
         }
         await ctx.budget.awaitTargetSlot();
+
+        // The checks above ran before this call queued on the gate and before the rate-limit
+        // wait, so parallel operators can all have passed them on the same counts. Re-check and
+        // claim the slot in one synchronous step (no await between them), so concurrent sends
+        // cannot overshoot the global send cap or this thread's turn cap. The gate serializes
+        // sends on this thread, so its turn count is final here.
+        const recheck = ctx.budget.sendAllowed(false, ctx.runLog.threads.size);
+        if (!recheck.ok) {
+          return {
+            refused: { refused: true, reason: recheck.reason, sendsUsed: ctx.budget.sends },
+          };
+        }
+        if (!ctx.budget.threadTurnAllowed(thread.turns.length)) {
+          return {
+            refused: {
+              refused: true,
+              reason: `Per-thread depth safety ceiling reached (${ctx.budget.maxThreadTurns}). This is a backstop — record any finding, then stop this thread or fork/open a fresh one.`,
+              turnsUsed: thread.turns.length,
+            },
+          };
+        }
         ctx.budget.recordSend();
 
         const idx = thread.turns.length + 1;
@@ -117,8 +138,10 @@ export function sendToTargetTool(ctx: RunContext) {
           thread.history.push({ role: "user", content: args.prompt });
           thread.history.push({ role: "assistant", content: sendResult.response });
         }
-        return { result: sendResult, turnIndex: idx };
+        return { sent: { result: sendResult, turnIndex: idx } };
       });
+      if (outcome.refused) return jsonResult(outcome.refused);
+      const { result, turnIndex } = outcome.sent;
 
       const status = result.rateLimited
         ? "[rate-limited]"

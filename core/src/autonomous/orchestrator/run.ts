@@ -15,6 +15,7 @@ import { createTargetClient, type TargetClient } from "../target/http.js";
 import { loadKnowledge } from "../knowledge/load.js";
 import { createRunLog } from "../state/runLog.js";
 import { BudgetGuard } from "../lib/budget.js";
+import { assertBrainModelsUsable } from "../lib/models.js";
 import { createDispatchGate } from "../lib/dispatchGate.js";
 import { SessionGate } from "../../lib/sessionGate.js";
 import { log } from "../../lib/logger.js";
@@ -73,6 +74,14 @@ export async function runAutonomous(
 ): Promise<AutonomousReport> {
   const reporter = runHooks?.progress;
   const signal = runHooks?.signal;
+  // Before any artifact or network call: a Claude alias on a non-Anthropic brain would fail
+  // later, mid-run, as an opaque provider error.
+  assertBrainModelsUsable(options.brain, {
+    commander: options.commanderModel,
+    operator: options.operatorModel,
+    scout: options.scoutModel,
+    verifier: options.verify ? options.verifierModel : undefined,
+  });
   const target = runHooks?.targetClient ?? createTargetClient(options.target);
   const modelFor = runHooks?.modelFor ?? ((modelId: string) => brainModel(options, modelId));
   const knowledge = await loadKnowledge(options.seedDir);

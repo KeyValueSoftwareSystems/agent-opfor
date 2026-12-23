@@ -366,6 +366,8 @@ See [telemetry.md](telemetry.md) for Langfuse and Netra setup, config fields, an
 | `opfor setup --env <path>`                               | Same `--env` flag works on setup                                       |
 | `opfor hunt --endpoint <url> --objective <t>`            | Autonomous agentic red-team — see [hunt.md](hunt.md)                   |
 
+**`opfor hunt` exit codes:** `0` completed (findings do not change it), `2` truncated (a ceiling such as `--budget-usd` or `--max-turns` was hit, the run failed mid-way, or the target was never exercised), `3` invalid flags or config (same codes as `opfor run`). See [hunt.md § Exit codes](hunt.md#exit-codes).
+
 ---
 
 ## Config fields reference
@@ -437,6 +439,8 @@ See [telemetry.md](telemetry.md) for Langfuse and Netra setup, config fields, an
 | `deepseek`          | `DEEPSEEK_API_KEY`             | `deepseek-chat`             |                                |
 | `azure`             | `AZURE_OPENAI_API_KEY`         | `gpt-4o-mini`               | requires `attackerLlm.baseURL` |
 | `openai-compatible` | `OPFOR_API_KEY`                | (no default)                | requires `attackerLlm.baseURL` |
+
+For `anthropic`, `attackerLlm.baseURL` is passed to the SDK unchanged, so a gateway URL must include the `/v1` path segment (for example `https://gateway.example.com/v1`).
 
 ---
 
