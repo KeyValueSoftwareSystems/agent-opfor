@@ -13,11 +13,11 @@ export function getCatalogRoot(): string {
   return getSkillOpforSetupRoot("mcp");
 }
 
-export async function loadCatalog(): Promise<{
+export async function loadCatalog(extraRoots?: string[]): Promise<{
   evaluators: EvaluatorMeta[];
   suites: SuiteMeta[];
 }> {
-  return loadEvaluatorCatalog("mcp");
+  return loadEvaluatorCatalog("mcp", extraRoots);
 }
 
 export { getEvaluatorIdSet };

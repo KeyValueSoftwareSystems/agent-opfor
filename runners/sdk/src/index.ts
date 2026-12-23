@@ -27,6 +27,7 @@ export type {
   LocalScriptTargetConfig,
   McpTargetConfig,
   SessionConfig,
+  RequestTemplate,
 
   // Model configuration
   ModelConfig,

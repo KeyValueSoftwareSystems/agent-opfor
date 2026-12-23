@@ -1,7 +1,7 @@
 // Shared option/config types for the autonomous red-team runner.
 // This package is fully standalone — it does NOT import from @keyvaluesystems/agent-opfor-core.
 
-import type { SessionConfig } from "../../execute/types.js";
+import type { RequestTemplate, SessionConfig } from "../../execute/types.js";
 import type { TelemetryConfig } from "../../config/types.js";
 
 /** How the target HTTP agent maintains conversation state. */
@@ -48,6 +48,12 @@ export interface TargetConfig {
   session?: SessionConfig;
   /** `model` value sent in OpenAI-shape requests. */
   model?: string;
+  /**
+   * Multi-field / file request template (`type: "http"` only). Replaces the chat body shape:
+   * `promptPath` and the replayed `messages` history are ignored when set. The operator's
+   * `prompt` string is placed in `request.slot`. Same shape and semantics as `opfor run`.
+   */
+  request?: RequestTemplate;
 }
 
 /** Fully-resolved options for a single autonomous run. */

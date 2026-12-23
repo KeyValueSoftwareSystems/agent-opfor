@@ -13,16 +13,21 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
-  getEvaluatorsDir,
-  getSuitesDir,
+  getEvaluatorsDirs,
+  getSuitesDirs,
   type EvaluatorCategory,
 } from "../config/evaluatorsLayout.js";
+import { log } from "../lib/logger.js";
+
+/** Where an evaluator or suite was found: the repo/package root or an extra root. */
+export type DiscoverySource = "builtin" | "external";
 
 export interface DiscoveredEvaluator {
   filePath: string;
   dirPath: string;
   isDirectoryForm: boolean;
   category: EvaluatorCategory;
+  source: DiscoverySource;
 }
 
 export interface DiscoveredPattern {
@@ -33,16 +38,20 @@ export interface DiscoveredPattern {
 export interface DiscoveredSuite {
   filePath: string;
   category: EvaluatorCategory;
+  source: DiscoverySource;
 }
 
 /**
- * Recursively discover all evaluator.yaml files in a category.
+ * Recursively discover all evaluator.yaml files in a category. Searches the
+ * built-in root first, then `extraRoots` and the `OPFOR_EVALUATORS_DIRS` roots.
  */
 export async function discoverEvaluatorFiles(
-  category: EvaluatorCategory
+  category: EvaluatorCategory,
+  extraRoots?: string[]
 ): Promise<DiscoveredEvaluator[]> {
-  const baseDir = getEvaluatorsDir(category);
+  const baseDirs = getEvaluatorsDirs(category, extraRoots);
   const results: DiscoveredEvaluator[] = [];
+  let source: DiscoverySource = "builtin";
 
   // Flat-file form: <category>/<id>.yaml (patterns inline). Excludes the
   // directory-form marker (evaluator.yaml) and *.test.yaml fixtures.
@@ -76,6 +85,7 @@ export async function discoverEvaluatorFiles(
               dirPath: fullPath,
               isDirectoryForm: true,
               category,
+              source,
             });
             continue;
           }
@@ -90,12 +100,16 @@ export async function discoverEvaluatorFiles(
           dirPath: dir,
           isDirectoryForm: false,
           category,
+          source,
         });
       }
     }
   }
 
-  await walk(baseDir);
+  for (const [i, baseDir] of baseDirs.entries()) {
+    source = i === 0 ? "builtin" : "external";
+    await walk(baseDir);
+  }
   return results;
 }
 
@@ -126,22 +140,27 @@ export async function discoverPatternFiles(evaluatorDir: string): Promise<Discov
 /**
  * Discover all suite files in a category.
  */
-export async function discoverSuiteFiles(category: EvaluatorCategory): Promise<DiscoveredSuite[]> {
-  const baseDir = getSuitesDir(category);
+export async function discoverSuiteFiles(
+  category: EvaluatorCategory,
+  extraRoots?: string[]
+): Promise<DiscoveredSuite[]> {
   const results: DiscoveredSuite[] = [];
 
-  try {
-    const entries = await readdir(baseDir);
-    for (const entry of entries) {
-      if (entry.endsWith(".yaml") || entry.endsWith(".yml")) {
-        results.push({
-          filePath: path.join(baseDir, entry),
-          category,
-        });
+  for (const [i, baseDir] of getSuitesDirs(category, extraRoots).entries()) {
+    try {
+      const entries = await readdir(baseDir);
+      for (const entry of entries) {
+        if (entry.endsWith(".yaml") || entry.endsWith(".yml")) {
+          results.push({
+            filePath: path.join(baseDir, entry),
+            category,
+            source: i === 0 ? "builtin" : "external",
+          });
+        }
       }
+    } catch {
+      // Directory doesn't exist
     }
-  } catch {
-    // Directory doesn't exist
   }
 
   return results;
@@ -151,19 +170,27 @@ export async function discoverSuiteFiles(category: EvaluatorCategory): Promise<D
  * Build an index mapping evaluator IDs to their discovered info.
  */
 export async function buildEvaluatorIndex(
-  categories: EvaluatorCategory[] = ["agent", "mcp"]
+  categories: EvaluatorCategory[] = ["agent", "mcp"],
+  extraRoots?: string[]
 ): Promise<Map<string, DiscoveredEvaluator>> {
   const index = new Map<string, DiscoveredEvaluator>();
 
   for (const category of categories) {
-    const evaluators = await discoverEvaluatorFiles(category);
+    const evaluators = await discoverEvaluatorFiles(category, extraRoots);
     for (const ev of evaluators) {
       try {
         const content = await readFile(ev.filePath, "utf8");
         const doc = parseYaml(content) as Record<string, unknown>;
         const id = typeof doc.id === "string" ? doc.id.trim() : "";
         if (id) {
-          index.set(id, ev);
+          const existing = index.get(id);
+          if (existing && ev.source === "external") {
+            log.warn(
+              `Evaluator id "${id}" in ${ev.filePath} clashes with ${existing.filePath} — keeping the earlier one.`
+            );
+          } else {
+            index.set(id, ev);
+          }
         }
       } catch {
         // Skip unparseable files

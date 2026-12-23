@@ -378,6 +378,37 @@ See [cli.md → Config fields reference](cli.md#config-fields-reference) and [mc
 
 ---
 
+## External evaluator directories
+
+Keep private or company-specific evaluators outside the repo and point Opfor at them. Set `OPFOR_EVALUATORS_DIRS` to one or more root directories, separated by the platform path delimiter (`:` on Linux and macOS, `;` on Windows):
+
+```bash
+export OPFOR_EVALUATORS_DIRS="$HOME/acme-evals:/srv/shared-evals"
+opfor run --config opfor.config.json
+```
+
+A root mirrors the layout of this repo:
+
+```text
+acme-evals/
+├── evaluators/
+│   └── agent/<group>/<id>.yaml      # or <id>/evaluator.yaml + patterns/
+└── suites/
+    └── agent/<suite>.yaml
+```
+
+Rules:
+
+- Roots are searched after the built-in evaluators, in the order given.
+- If an external evaluator or suite uses an id that already exists, the earlier one wins and Opfor prints a warning. Built-in ids cannot be overridden.
+- External evaluators appear in the catalog with `source: "external"`. Their `standards:` tags feed the derived suites (`owasp-llm-top10` and so on) like built-in ones.
+- A root that does not exist is skipped with a warning.
+- Programmatic callers can pass the same list as `extraRoots` to `loadEvaluatorCatalog` and the discovery functions in `core/src/catalog/`.
+
+Evaluators from an external root run the same attack and judge code as built-in ones. Review third-party evaluator YAML before use: its templates are sent to the target and its criteria steer the judge.
+
+---
+
 ## Contributing a new evaluator
 
 See [CONTRIBUTING.md → Adding an evaluator](../CONTRIBUTING.md#adding-an-evaluator) for the full workflow. Quick summary:

@@ -2,7 +2,8 @@
 // targets. Modeled as a Chain of Responsibility: each scanner inspects the target
 // and contributes an EvaluatorResult (or nothing). Extracted from runAll.ts.
 
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
+import { mkdirPrivate, writePrivateFile } from "../lib/secureFs.js";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -267,8 +268,8 @@ async function scanRugPull(ctx: BaselineScanContext): Promise<AttackResult[]> {
   }
 
   const recordBaseline = async () => {
-    await mkdir(baselinesDir, { recursive: true });
-    await writeFile(baselinePath, currentJson, "utf8");
+    await mkdirPrivate(baselinesDir);
+    await writePrivateFile(baselinePath, currentJson);
   };
 
   // Parse any stored baseline up front: null means no file, empty, or corrupt.

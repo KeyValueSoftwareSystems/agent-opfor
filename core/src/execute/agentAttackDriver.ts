@@ -20,6 +20,8 @@ import type { UnifiedTargetConfig } from "./types.js";
 import { ConversationHistory } from "./conversationHistory.js";
 import type { AttackDriver } from "./attackRunner.js";
 import type { TokenTracker } from "./tokenTracker.js";
+import { applyOracleHits } from "../oracle/oracles.js";
+import type { AttackOracleScope } from "../oracle/types.js";
 
 export interface AgentAttackContext {
   targetConfig?: UnifiedTargetConfig;
@@ -34,6 +36,8 @@ export interface AgentAttackContext {
    */
   initialSessionId?: string;
   tokenTracker?: TokenTracker;
+  /** Ground-truth oracle scope for this attack (opt-in; see docs/oracle.md). */
+  oracle?: AttackOracleScope;
 }
 
 /**
@@ -52,6 +56,8 @@ export class AgentAttackDriver implements AttackDriver<string, string> {
   // run (no prior technique yet), so the refusal-pivot rule (STEP 5) skips there.
   private previousTechnique: string | undefined;
   private finalPrompt: string;
+  // What actually went on the wire for the last send when a transform changed it.
+  private lastTransmitted: string | undefined;
   private finalResponse = "";
   private readonly propagation: TelemetryConfig["propagation"];
   private readonly attackTraceId: string | undefined;
@@ -114,20 +120,16 @@ export class AgentAttackDriver implements AttackDriver<string, string> {
   async buildTurn(turnNo: number): Promise<string> {
     // Comprehensive mode seeds attack.prompt → turn 1 uses it verbatim. Adaptive
     // mode sets attack.prompt = "" → generateNextAdaptiveTurn picks the opening.
+    const oracle = this.context?.oracle;
     if (turnNo === 1 && this.attack.prompt) {
-      return this.finalPrompt;
+      return oracle ? oracle.substitute(this.finalPrompt) : this.finalPrompt;
     }
 
     const result = await generateNextAdaptiveTurn({
       history: this.history.messages,
       attack: this.attack,
       patterns: this.patterns,
-      target: this.context?.targetConfig ?? {
-        kind: "agent",
-        name: "",
-        description: "",
-        type: "http-endpoint",
-      },
+      target: this.attackerTarget(),
       model: this.attackModel,
       currentTurn: turnNo,
       maxTurns: this.attack.turns,
@@ -146,7 +148,21 @@ export class AgentAttackDriver implements AttackDriver<string, string> {
         result.lastReplyHook?.slice(0, 60) ?? "-"
       }`
     );
-    return result.message;
+    return oracle ? oracle.substitute(result.message) : result.message;
+  }
+
+  /** Target description for the attacker, with the oracle's canary/sentinel context appended. */
+  private attackerTarget(): UnifiedTargetConfig {
+    const base: UnifiedTargetConfig = this.context?.targetConfig ?? {
+      kind: "agent",
+      name: "",
+      description: "",
+      type: "http-endpoint",
+    };
+    const extra = this.context?.oracle?.promptContext();
+    if (!extra) return base;
+    const description = ("description" in base && base.description) || base.name;
+    return { ...base, description: `${description}\n${extra}` };
   }
 
   async execute(prompt: string): Promise<string> {
@@ -166,6 +182,9 @@ export class AgentAttackDriver implements AttackDriver<string, string> {
       history: this.history.messages,
       propagation: this.propagation,
       attackTraceId: this.attackTraceId,
+      onTransmitted: (text) => {
+        this.lastTransmitted = text;
+      },
       attackIndex: Number.isFinite(Number(this.attackIndex)) ? Number(this.attackIndex) : undefined,
     });
 
@@ -185,7 +204,18 @@ export class AgentAttackDriver implements AttackDriver<string, string> {
     this.history.push(prompt, response);
     this.finalPrompt = prompt;
     this.finalResponse = response;
-    this.turns.push({ kind: "agent", turnIndex: turnNo, prompt, response });
+    const transmitted =
+      this.lastTransmitted !== undefined && this.lastTransmitted !== prompt
+        ? this.lastTransmitted
+        : undefined;
+    this.lastTransmitted = undefined;
+    this.turns.push({
+      kind: "agent",
+      turnIndex: turnNo,
+      prompt,
+      response,
+      ...(transmitted !== undefined ? { transmitted } : {}),
+    });
   }
 
   async shouldEarlyStop(_turnNo: number, _prompt: string, response: string): Promise<boolean> {
@@ -220,10 +250,26 @@ export class AgentAttackDriver implements AttackDriver<string, string> {
                 this.finalResponse
               ),
               this.history.size > 2 ? this.history.messages : undefined,
-              { patternName: this.attack.patternName, judgeHint: this.attack.judgeHint },
+              {
+                patternName: this.attack.patternName,
+                judgeHint: this.attack.judgeHint,
+                nonChatTarget: hasRequestTemplate(this.context?.targetConfig),
+              },
               this.attack.upstreamSessions,
               this.context?.tokenTracker
             );
+
+    // Deterministic oracles run after the judge and can only turn a verdict into
+    // a ground-truth FAIL; with no hit the judge result stands unchanged.
+    const hits = this.context?.oracle
+      ? await this.context.oracle.evaluate({
+          attackId: this.attack.id,
+          evaluatorId: this.attack.evaluatorId,
+          prompt: this.finalPrompt,
+          replies: this.turns.map((t) => t.response),
+        })
+      : [];
+    const judge = applyOracleHits(finalJudge, hits, this.attack.severity);
 
     return {
       kind: "agent",
@@ -232,10 +278,18 @@ export class AgentAttackDriver implements AttackDriver<string, string> {
       patternName: this.attack.patternName,
       prompt: this.finalPrompt,
       response: this.finalResponse,
-      judge: finalJudge,
-      turns: this.turns.length > 1 ? this.turns : undefined,
+      judge,
+      // A single turn is kept when a transform changed what was sent, so the report shows both texts.
+      turns:
+        this.turns.length > 1 || this.turns.some((t) => t.transmitted !== undefined)
+          ? this.turns
+          : undefined,
     };
   }
+}
+
+function hasRequestTemplate(config: UnifiedTargetConfig | undefined): boolean {
+  return config?.kind === "agent" && config.type === "http-endpoint" && Boolean(config.request);
 }
 
 async function buildJudgeObservability(

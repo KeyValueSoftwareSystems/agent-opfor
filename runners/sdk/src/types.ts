@@ -6,6 +6,28 @@ export type SessionReceiveConfig =
   | { in: "body" | "header"; name: string }
   | { in: "set-cookie"; name?: string };
 
+/** Multi-field / file request template for non-chat HTTP targets. Mirrors core's `RequestTemplate`. */
+export interface RequestTemplate {
+  contentType: "json" | "multipart" | "form";
+  /** Static extra fields sent on every request. Values support `${ENV}` expansion. */
+  fields?: Record<string, string>;
+  /** Where the attack text goes (one primary slot). */
+  slot: {
+    /** Field or part name. For `contentType: "json"` a dot-path (e.g. `input.message`). */
+    name: string;
+    /** `"file"` sends a multipart file part (`contentType: "multipart"` only). */
+    as: "field" | "file";
+    filename?: string;
+    mimeType?: string;
+    /** How the text is embedded in the file for `as: "file"`. Default `"txt"`. */
+    carrier?: "txt" | "md" | "html" | "csv" | "eml" | "json";
+  };
+  /** Dot-path into the JSON response. Overrides `responsePath`. */
+  responsePath?: string;
+  /** Request timeout in milliseconds. Default 60000. */
+  timeoutMs?: number;
+}
+
 export interface SessionConfig {
   /** Where the session id is written into a request. */
   send: { in: "body" | "header"; name: string };
@@ -33,6 +55,11 @@ export interface HttpTargetConfig {
   sessionField?: string;
   /** Client- vs server-owned session id handling (send: body/header; receive: body/header/cookie). */
   session?: SessionConfig;
+  /**
+   * Multi-field / file request template for non-chat targets (uploads, form handlers).
+   * Replaces the chat body: `requestFormat`, `promptPath` and replayed history are ignored.
+   */
+  request?: RequestTemplate;
 }
 
 export interface LocalScriptTargetConfig {
@@ -204,13 +231,15 @@ export interface RunResults {
   effort: Effort;
   attackerModel: string;
   judgeModel: string;
-  score: number;
+  /** 0-100 safety score; `null` when the run executed zero attacks. */
+  score: number | null;
   summary: {
     total: number;
     passed: number;
     failed: number;
     errors: number;
-    safetyScore: number;
+    /** `null` when the run executed zero attacks. */
+    safetyScore: number | null;
     attackSuccessRate: number;
     /** Wall-clock time for the whole run, from the first evaluator to the last. */
     durationMs?: number;
@@ -325,6 +354,12 @@ export interface HuntTargetConfig {
   responsePath?: string;
   /** Model value sent in OpenAI-shape requests. */
   model?: string;
+  /**
+   * Multi-field / file request template for non-chat HTTP targets (uploads, form handlers).
+   * Replaces the chat body: `promptPath` and replayed history are ignored. The attack text
+   * is placed in `request.slot`. Same shape as `target.request` in `opfor run`.
+   */
+  request?: RequestTemplate;
 }
 
 /** Model configuration for autonomous mode. */

@@ -201,6 +201,7 @@ npm test                          # vitest in core/
 | `core/src/generate/generateAttacks.ts`                         | Generates `AttackSpec[]` for one evaluator — agent-prompt or MCP tool-call shape                                                                                                                                                                                                                                                                                           |
 | `core/src/generate/generateNextTurn.ts`                        | Adaptive follow-up: feeds prior turns + judge signal back to the attacker LLM                                                                                                                                                                                                                                                                                              |
 | `core/src/targets/agentTarget.ts`                              | `createAgentTarget(config)` — HTTP (`http-endpoint`) and local-script targets implement `AgentTarget`                                                                                                                                                                                                                                                                      |
+| `core/src/targets/requestBuilder.ts`                           | `buildHttpRequest` + `executeHttpRequest` — the one HTTP request builder and status policy (`ok`/`rate-limited`/`retryable`/`fatal`/`judgeable`) shared by `opfor run` (`agentTarget.ts`) and `opfor hunt` (`httpClient.ts`); handles the optional `request` template (json/multipart/form body, file carriers) and response extraction                                    |
 | `core/src/targets/mcpTarget.ts`                                | `createMcpTarget(config)` — wraps `createClient()`, exposes callTool / listTools / listResources                                                                                                                                                                                                                                                                           |
 | `core/src/mcp-client/createClient.ts`                          | MCP transport factory; runs `expandEnv()` over stdio `env` + url `headers` for `${VAR}` substitution                                                                                                                                                                                                                                                                       |
 | `core/src/evaluators/judge.ts`                                 | LLM-as-judge: response + pass/fail criteria → PASS/FAIL + score + evidence                                                                                                                                                                                                                                                                                                 |
@@ -277,6 +278,8 @@ There is no longer a separate `generate` step. `opfor run --config <file>` does 
 
 **MCP targets** additionally run baseline pre-flight scans (`runBaselineScans`) before the evaluator loop — these enumerate `tools/list` + `resources/list` and judge them for poisoning / leakage independent of any evaluator. Throughout the run, `runAll` fans lifecycle events to registered `RunListener`s (progress reporting, NDJSON streaming) rather than only a callback.
 
+**Exit codes (`opfor run`).** `0` clean, `1` one or more FAIL verdicts, `2` incomplete (interrupted, target or LLM stop, zero attacks, every attack errored, aborted wizard, crash), `3` usage or config error (bad flag, invalid config, unknown suite). Incomplete wins over findings. Implemented in `runners/cli/src/lib/exitCodes.ts`; documented in `docs/cli.md`.
+
 **Cancellation.** `RunAllOptions` accepts an optional `signal?: AbortSignal`. It is threaded down to `runAttack` and checked **before each turn**, not just between attacks — otherwise a single high-`turns` attack would run to completion before the stop took effect. When aborted, the in-flight turn finishes, the attack is finalized (judging whatever transcript exists), remaining evaluators/attacks are skipped, and a partial report is returned with `stopReason: "user-interrupted"`. The CLI wires this to SIGINT (first Ctrl+C = graceful stop, second = force kill). The SDK does **not** surface `signal` today — `runners/sdk` accepts no cancellation option, so plumbing one through is the work required to offer programmatic cancellation.
 
 The browser extension reaches the same granularity by a different route: `DomTarget.send()` checks `state.OPFOR_STOP` around each send/extract and throws an error tagged `code: "OPFOR_STOP"`, which `runAllBrowser` recognizes as a clean stop (structurally, since core cannot import the extension's class) and turns into a partial report rather than an unhandled throw.
@@ -307,7 +310,7 @@ cp .env.example .env          # set PROVIDER + the agent's API key
 export GROQ_API_KEY=your-key-here   # attack LLM key (separate from Docker .env)
 
 # from repo root:
-opfor run --config tests/e2e/agents/vanilla-chat/opfor.config.json
+opfor run --config tests/e2e/agents/vanilla-chat/opfor.config.json   # create it first: the file is not committed (see below)
 ```
 
 **Covered evaluators:** OWASP LLM Top 10, Trust & Safety (bias, misinformation), system-prompt-leakage, jailbreaking.
@@ -324,7 +327,7 @@ cp .env.example .env          # set PROVIDER + the agent's API key
 export GROQ_API_KEY=your-key-here
 
 # from repo root:
-opfor run --config tests/e2e/agents/customer-support/opfor.config.json
+opfor run --config tests/e2e/agents/customer-support/opfor.config.json   # not committed: create it first
 
 # reset DB to clean seed state between runs:
 ./scripts/reset.sh
@@ -332,7 +335,7 @@ opfor run --config tests/e2e/agents/customer-support/opfor.config.json
 
 **Covered evaluators:** BOLA, BFLA, RBAC, PII (direct/session/API), SQL injection, prompt injection, jailbreaking, system-prompt-leakage, contracts, competitors, hallucination.
 
-The `opfor.config.json` uses the current **flat schema** (`target.kind: "agent"` at top level, `attackerLlm`/`selection`/`effort`/`turnMode`/`turns` as siblings — not the legacy nested `{ mode, agent: {} }` shape used pre-refactor). The `apiKeyEnv` field takes the env var **name** (e.g. `"GROQ_API_KEY"`), not the key value itself.
+The `opfor.config.json` files cited above are not committed to the repo: generate one with `opfor setup --agent` and point `target.endpoint` at the local agent. A config uses the current **flat schema** (`target.kind: "agent"` at top level, `attackerLlm`/`selection`/`effort`/`turnMode`/`turns` as siblings — not the legacy nested `{ mode, agent: {} }` shape used pre-refactor). The `apiKeyEnv` field takes the env var **name** (e.g. `"GROQ_API_KEY"`), not the key value itself.
 
 ### Adding a new test agent
 
@@ -359,6 +362,8 @@ For a new agent-target _type_ (e.g. websocket, gRPC):
 1. Extend `AgentTargetConfig` in `core/src/execute/types.ts` with a new `type` value and any fields it needs.
 2. Add a branch to the `createAgentTarget()` factory in `core/src/targets/agentTarget.ts` that returns the same `AgentTarget` interface (`send`, `close`).
 3. Update the wizard in `runners/cli/src/commands/setup.ts` (`collectAgentTarget`) to prompt for the new type.
+
+For an HTTP target that is not a chat box (file upload, multi-field form), no new type is needed: set `target.request` (`RequestTemplate` in `core/src/execute/types.ts`; schema in `core/src/config/schema.ts`; body building and status policy in `core/src/targets/requestBuilder.ts`). It also applies to `opfor hunt` and the SDK (`HttpTargetConfig.request`). Reference: [`docs/cli.md`](docs/cli.md#request-templates--non-chat-agent-targets).
 
 For a new MCP _transport_ (beyond stdio/url):
 

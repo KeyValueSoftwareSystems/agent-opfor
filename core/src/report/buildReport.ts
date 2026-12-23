@@ -1,4 +1,3 @@
-import { writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import type {
   UnifiedRunReport,
@@ -7,6 +6,8 @@ import type {
   TurnRecord,
 } from "../execute/types.js";
 import { renderReport } from "./render.js";
+import { redactDeep, knownSecrets } from "../lib/redact.js";
+import { mkdirPrivate, writePrivateFile } from "../lib/secureFs.js";
 import type {
   ReportViewModel,
   EvaluatorViewModel,
@@ -21,6 +22,15 @@ export interface ReportFiles {
   json: string;
 }
 
+export interface WriteReportOptions {
+  /**
+   * Literal secret values to mask in the written files, on top of key-shaped
+   * strings, secrets named by configs run in this process, and the values of
+   * credential-named env vars. In-memory data is not changed.
+   */
+  extraSecrets?: string[];
+}
+
 /**
  * Write a unified HTML + JSON report for any run (agent or MCP target).
  * Creates a per-run subfolder under `outputDir` so each run's artifacts stay
@@ -30,8 +40,15 @@ export interface ReportFiles {
  *   <outputDir>/run-report-<compactTs>-<slug>-<shortId>/
  *     ├─ <slug>-report.html
  *     └─ <slug>-report.json
+ *
+ * Secrets are masked in both files (see lib/redact.ts). The folder is created
+ * with mode 0700 and the files with mode 0600.
  */
-export async function writeReport(report: UnifiedRunReport, outputDir = "."): Promise<ReportFiles> {
+export async function writeReport(
+  report: UnifiedRunReport,
+  outputDir = ".",
+  options: WriteReportOptions = {}
+): Promise<ReportFiles> {
   const compactTs = new Date(report.generatedAt)
     .toISOString()
     .replace(/[-:T.Z]/g, "")
@@ -44,15 +61,16 @@ export async function writeReport(report: UnifiedRunReport, outputDir = "."): Pr
       .slice(0, 40) || "target";
   const shortId = report.reportId.replace(/-/g, "").slice(0, 8);
   const runFolder = path.resolve(outputDir, `run-report-${compactTs}-${slug}-${shortId}`);
-  await mkdir(runFolder, { recursive: true });
+  await mkdirPrivate(runFolder);
 
   const htmlPath = path.join(runFolder, `${slug}-report.html`);
   const jsonPath = path.join(runFolder, `${slug}-report.json`);
 
-  const viewModel = toReportViewModel(report);
+  const secrets = knownSecrets(options.extraSecrets);
+  const viewModel = redactDeep(toReportViewModel(report), secrets);
 
-  await writeFile(htmlPath, renderReport(viewModel), "utf8");
-  await writeFile(jsonPath, JSON.stringify(report, null, 2), "utf8");
+  await writePrivateFile(htmlPath, renderReport(viewModel));
+  await writePrivateFile(jsonPath, JSON.stringify(redactDeep(report, secrets), null, 2));
 
   return { html: htmlPath, json: jsonPath };
 }
@@ -105,6 +123,7 @@ function toResultViewModel(a: AttackResult): ResultViewModel {
     reasoning: a.judge.reasoning ?? "",
     failingTurns: a.judge.failingTurns,
     errorMessage: a.judge.errorMessage,
+    proof: a.judge.proof,
   };
 
   const detail: DetailCard =

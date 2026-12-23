@@ -6,7 +6,8 @@ import type { AgentTarget } from "../targets/agentTarget.js";
 import { createMcpTarget } from "../targets/mcpTarget.js";
 import { loadBuiltinEvaluator } from "../evaluators/parseEvaluator.js";
 import type { EvaluatorSpec } from "../evaluators/parseEvaluator.js";
-import { loadSkillCatalog, resolveSuiteEvaluatorIds } from "../config/loadSkillCatalog.js";
+import { loadSkillCatalog } from "../config/loadSkillCatalog.js";
+import { resolveSuiteEvaluatorIds } from "../catalog/loadEvaluatorCatalog.js";
 import { loadCatalog } from "../catalog/loadCatalog.js";
 import { runBaselineScans } from "./baselineScanner.js";
 import { dispatchProgress, notifyListeners, type RunListener } from "./runListener.js";
@@ -19,6 +20,11 @@ import { runSetupTraceCuration } from "../telemetry/curation.js";
 import { TokenTracker } from "./tokenTracker.js";
 import { estimateRunCost } from "../pricing/estimateCost.js";
 import { log } from "../lib/logger.js";
+import { buildRunManifest } from "../lib/manifest.js";
+import { collectConfigSecrets, registerSecrets } from "../lib/redact.js";
+import { createRequestPacer, withRequestPacing } from "../lib/requestPacer.js";
+import { createAgentTarget } from "../targets/agentTarget.js";
+import { OracleRuntime } from "../oracle/oracleRuntime.js";
 
 export interface RunAllOptions {
   onProgress?: (event: ProgressEvent) => void;
@@ -37,6 +43,8 @@ export interface RunAllOptions {
    * SIGINT / programmatic cancellation.
    */
   signal?: AbortSignal;
+  /** Name of the person who approved a production run; recorded in the report. */
+  environmentSigner?: string;
 }
 
 // Re-exported for callers importing it from this module; defined in ./types.js
@@ -53,6 +61,8 @@ export async function runAll(
   options?: RunAllOptions
 ): Promise<UnifiedRunReport> {
   const runStartedAt = Date.now();
+  // Reports written later in this process mask the credentials this config names.
+  registerSecrets(collectConfigSecrets(config));
 
   // Fan every progress event to the legacy onProgress callback (backward-compat)
   // and to any registered lifecycle listeners.
@@ -67,6 +77,8 @@ export async function runAll(
   // resolution included — runs inside the try so any failure reaches onRunError.
   let mcpTarget: Awaited<ReturnType<typeof createMcpTarget>> | null = null;
   const tokenTracker = new TokenTracker();
+  // Declared before the try so the finally can close the canary server.
+  let oracle: OracleRuntime | undefined;
 
   try {
     const attackModel = resolveModel(config.attackerLlm);
@@ -124,7 +136,29 @@ export async function runAll(
     }
 
     // ── Evaluator attack loop (topo-sorted by dependencies) ───────────
+    // Optional request cap: one limiter shared by every attack against the target.
+    let agentTarget = options?.agentTarget;
+    if (!isMcp && config.rateLimit) {
+      agentTarget = withRequestPacing(
+        agentTarget ?? createAgentTarget(config.target as import("./types.js").AgentTargetConfig),
+        createRequestPacer(config.rateLimit.requestsPerMinute)
+      );
+    }
+
+    // --- oracle: start the canary, run the control step (opt-in) ---
+    oracle = await OracleRuntime.create(config, {
+      wrapTarget: config.rateLimit
+        ? (() => {
+            const pacer = createRequestPacer(config.rateLimit.requestsPerMinute);
+            return (target: AgentTarget) => withRequestPacing(target, pacer);
+          })()
+        : undefined,
+    });
+    await oracle?.runControlStep();
+    // --- end oracle ---
+
     const loop = await runEvaluatorAttacks({
+      oracle,
       ordered,
       config,
       attackModel,
@@ -133,7 +167,7 @@ export async function runAll(
       mcpTarget,
       tools,
       traceContext,
-      agentTarget: options?.agentTarget,
+      agentTarget,
       notify,
       signal: options?.signal,
       tokenTracker,
@@ -143,6 +177,13 @@ export async function runAll(
 
     // Build report (partial or complete) with stop reason, token usage, and duration.
     const report = buildReport(config, evaluatorResults);
+    if (oracle) report.oracleSummary = oracle.summary();
+    if (config.environment) {
+      report.environment = {
+        label: config.environment,
+        ...(options?.environmentSigner ? { signer: options.environmentSigner } : {}),
+      };
+    }
     const usage = tokenTracker.totals;
     if (usage.totalTokens > 0) {
       report.summary.tokenUsage = usage;
@@ -150,6 +191,16 @@ export async function runAll(
       report.summary.cost = estimateRunCost(report.summary.tokenUsageByModel);
     }
     report.summary.durationMs = Date.now() - runStartedAt;
+    try {
+      report.manifest = await buildRunManifest({
+        config,
+        evaluators: ordered,
+        startedAt: runStartedAt,
+        finishedAt: Date.now(),
+      });
+    } catch (err) {
+      log.warn(`Run manifest skipped: ${err instanceof Error ? err.message : String(err)}`);
+    }
     if (stopReason) {
       (report as UnifiedRunReport & { stopReason?: string }).stopReason = stopReason;
     }
@@ -165,6 +216,7 @@ export async function runAll(
     throw err;
   } finally {
     if (mcpTarget) await mcpTarget.close().catch(() => {});
+    await oracle?.close().catch(() => {});
   }
 }
 
@@ -239,13 +291,10 @@ async function resolveEvaluators(
     if (selection.mode === "evaluators") {
       ids = selection.evaluators;
     } else {
-      try {
-        const catalog = targetKind === "mcp" ? await loadCatalog() : await loadSkillCatalog();
-        ids = resolveSuiteEvaluatorIds(selection.suite, catalog.suites);
-      } catch {
-        log.warn(`Suite "${selection.suite}" not found — falling back to empty list`);
-        return [];
-      }
+      // A catalog load failure or an unknown suite propagates: falling back to
+      // an empty list would produce a run with zero attacks that looks clean.
+      const catalog = targetKind === "mcp" ? await loadCatalog() : await loadSkillCatalog();
+      ids = resolveSuiteEvaluatorIds(selection.suite, catalog.suites);
     }
 
     const loaded = await Promise.all(

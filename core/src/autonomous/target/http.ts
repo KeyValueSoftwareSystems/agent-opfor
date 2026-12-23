@@ -41,6 +41,7 @@ function toHttpConfig(config: TargetConfig): HttpTargetConfig {
     sessionField: config.sessionField,
     session: config.session,
     model: config.model,
+    request: config.request,
   };
 }
 
