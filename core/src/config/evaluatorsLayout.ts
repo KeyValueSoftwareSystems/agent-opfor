@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { log } from "../lib/logger.js";
 
 const __dirname = path.dirname(realpathSync(fileURLToPath(import.meta.url)));
 
@@ -27,6 +28,55 @@ export function getEvaluatorsDir(category: EvaluatorCategory): string {
 /** Source-of-truth suite markdown: `suites/{agent|mcp}/`. */
 export function getSuitesDir(category: EvaluatorCategory): string {
   return path.join(getRepoRoot(), "suites", category);
+}
+
+/** Env var holding extra evaluator/suite roots, separated by the platform path delimiter. */
+export const EVALUATORS_DIRS_ENV = "OPFOR_EVALUATORS_DIRS";
+
+const warnedRoots = new Set<string>();
+
+/**
+ * Directories searched for evaluators and suites, built-in root first.
+ *
+ * A root mirrors the repo layout: `<root>/evaluators/{agent|mcp}/<group>/<id>.yaml`
+ * and `<root>/suites/{agent|mcp}/*.yaml`. Extra roots come from `extra` and then
+ * from the `OPFOR_EVALUATORS_DIRS` env var (path-delimiter list). Relative paths
+ * resolve against the current directory, duplicates are dropped, and a root that
+ * does not exist is skipped with a one-time warning. When two roots define the
+ * same evaluator id, the earlier root wins.
+ */
+export function resolveEvaluatorRoots(extra: string[] = []): string[] {
+  const builtIn = getRepoRoot();
+  const fromEnv = (process.env[EVALUATORS_DIRS_ENV] ?? "")
+    .split(path.delimiter)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const roots = [builtIn];
+  for (const raw of [...extra, ...fromEnv]) {
+    const dir = path.resolve(raw);
+    if (roots.includes(dir)) continue;
+    if (!existsSync(dir)) {
+      if (!warnedRoots.has(dir)) {
+        warnedRoots.add(dir);
+        log.warn(
+          `Evaluator root "${dir}" does not exist — skipped. Point ${EVALUATORS_DIRS_ENV} (or --evaluators-dir) at a directory that holds evaluators/<agent|mcp>/ and suites/<agent|mcp>/.`
+        );
+      }
+      continue;
+    }
+    roots.push(dir);
+  }
+  return roots;
+}
+
+/** Evaluator directories for a category across all roots, built-in first. */
+export function getEvaluatorsDirs(category: EvaluatorCategory, extra?: string[]): string[] {
+  return resolveEvaluatorRoots(extra).map((r) => path.join(r, "evaluators", category));
+}
+
+/** Suite directories for a category across all roots, built-in first. */
+export function getSuitesDirs(category: EvaluatorCategory, extra?: string[]): string[] {
+  return resolveEvaluatorRoots(extra).map((r) => path.join(r, "suites", category));
 }
 
 export function getSkillName(category: EvaluatorCategory): string {

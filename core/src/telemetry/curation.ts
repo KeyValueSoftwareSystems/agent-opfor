@@ -1,4 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdirPrivate, writePrivateFile } from "../lib/secureFs.js";
+import { redactSecrets, knownSecrets } from "../lib/redact.js";
 import path from "node:path";
 import { generateText } from "ai";
 import type { LanguageModel } from "ai";
@@ -169,7 +170,7 @@ async function summarizeCuratedTracesToMarkdown(opts: {
 
   const fullMd = `${header}${body}\n`;
   const summaryPath = path.join(outputDir, TRACE_SUMMARY_MD_FILENAME);
-  await writeFile(summaryPath, fullMd, "utf8");
+  await writePrivateFile(summaryPath, redactSecrets(fullMd, knownSecrets()));
   log.info(`  Wrote ${summaryPath} (markdown summary for attacks + reuse)`);
 
   let forAttack = fullMd;
@@ -276,9 +277,12 @@ export async function runSetupTraceCuration(opts: {
       message: msg,
       traceCount: rows.length,
     };
-    await mkdir(outputDir, { recursive: true });
+    await mkdirPrivate(outputDir);
     const outPath = path.join(outputDir, "tracedata.json");
-    await writeFile(outPath, JSON.stringify(errPayload, null, 2), "utf8");
+    await writePrivateFile(
+      outPath,
+      redactSecrets(JSON.stringify(errPayload, null, 2), knownSecrets())
+    );
     log.info(`  Wrote ${outPath} (LLM error)\n`);
     return undefined;
   }
@@ -344,9 +348,9 @@ export async function runSetupTraceCuration(opts: {
     },
   };
 
-  await mkdir(outputDir, { recursive: true });
+  await mkdirPrivate(outputDir);
   const outPath = path.join(outputDir, "tracedata.json");
-  await writeFile(outPath, JSON.stringify(out, null, 2), "utf8");
+  await writePrivateFile(outPath, redactSecrets(JSON.stringify(out, null, 2), knownSecrets()));
   log.info(`  Wrote ${outPath} (${selected.length} trace(s) after curation)`);
 
   log.dim(`  Summarizer: building ${TRACE_SUMMARY_MD_FILENAME} for attack prompts…`);

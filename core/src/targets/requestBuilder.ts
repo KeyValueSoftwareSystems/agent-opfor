@@ -8,7 +8,7 @@
  * injectable fetch for tests.
  */
 
-import type { RequestCarrier, RequestTemplate } from "../execute/types.js";
+import type { RequestCarrier, RequestSlot, RequestTemplate } from "../execute/types.js";
 import { expandEnvInHeaders } from "../lib/env.js";
 
 /** Default timeout for chat-shaped requests. */
@@ -55,15 +55,42 @@ export function validateRequestTemplate(template: RequestTemplate): string[] {
       `contentType "${String(template.contentType)}" is not supported. Set it to "json", "multipart" or "form".`,
     ];
   }
-  if (!template.slot?.name?.trim()) {
-    return ["slot.name is required. Set it to the body field that receives the attack text."];
+  if (template.slot && template.slots) {
+    return ['Set either "slot" or "slots", not both. Use "slots" to inject into several fields.'];
   }
-  if (template.slot.as === "file" && template.contentType !== "multipart") {
+  if (template.slots) {
+    if (!Array.isArray(template.slots) || template.slots.length === 0) {
+      return ['slots needs at least one entry. Use "slot" for a single field.'];
+    }
+    const issues: string[] = [];
+    template.slots.forEach((slot, i) =>
+      issues.push(...validateSlot(slot, template, `slots[${i}]`))
+    );
+    return issues;
+  }
+  return validateSlot(template.slot, template, "slot");
+}
+
+function validateSlot(
+  slot: RequestSlot | undefined,
+  template: RequestTemplate,
+  label: string
+): string[] {
+  if (!slot?.name?.trim()) {
+    return [`${label}.name is required. Set it to the body field that receives the attack text.`];
+  }
+  if (slot.as === "file" && template.contentType !== "multipart") {
     return [
-      `slot.as "file" needs contentType "multipart" (got "${template.contentType}"). Set contentType to "multipart", or set slot.as to "field".`,
+      `${label}.as "file" needs contentType "multipart" (got "${template.contentType}"). Set contentType to "multipart", or set ${label}.as to "field".`,
     ];
   }
   return [];
+}
+
+/** The slots that receive the attack text: `slots`, or the single `slot`. */
+export function resolveSlots(template: RequestTemplate): RequestSlot[] {
+  if (template.slots?.length) return template.slots;
+  return template.slot ? [template.slot] : [];
 }
 
 // ---------------------------------------------------------------------------
@@ -129,6 +156,11 @@ export function embedInCarrier(
 export interface BuildRequestInput {
   /** Bearer token for `Authorization`. When absent, no Authorization header is sent. */
   apiKey?: string;
+  /**
+   * Headers from a `target.auth` provider. Applied after `apiKey` and before
+   * config headers, the same slot `apiKey` uses.
+   */
+  authHeaders?: Record<string, string>;
   /** Static config headers; `${VAR}` references are expanded. */
   headers?: Record<string, string>;
   /** Headers applied after config headers (trace propagation). */
@@ -183,6 +215,7 @@ export function buildHttpRequest(input: BuildRequestInput): BuiltRequest {
 
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (input.apiKey) headers["Authorization"] = `Bearer ${input.apiKey}`;
+  if (input.authHeaders) Object.assign(headers, input.authHeaders);
   if (input.headers) Object.assign(headers, expandEnvInHeaders(input.headers));
   if (input.extraHeaders) Object.assign(headers, input.extraHeaders);
 
@@ -198,12 +231,12 @@ export function buildHttpRequest(input: BuildRequestInput): BuiltRequest {
     body = JSON.stringify(json);
   } else {
     const fields = template.fields ? expandEnvInHeaders(template.fields) : {};
-    const { slot } = template;
+    const slots = resolveSlots(template);
 
     if (template.contentType === "json") {
       const json: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(fields)) setByPath(json, k, v);
-      setByPath(json, slot.name, input.prompt);
+      for (const slot of slots) setByPath(json, slot.name, input.prompt);
       input.applySession?.(json, headers);
       if (traceField && traceId) json[traceField] = traceId;
       body = JSON.stringify(json);
@@ -217,12 +250,14 @@ export function buildHttpRequest(input: BuildRequestInput): BuiltRequest {
       // Both bodies accept text parts through one signature (FormData's overloads break a union call).
       const text: { append(name: string, value: string): void } = form;
       for (const [k, v] of Object.entries(fields)) text.append(k, v);
-      if (slot.as === "file" && form instanceof FormData) {
-        const carried = embedInCarrier(input.prompt, slot.carrier);
-        const blob = new Blob([carried.content], { type: slot.mimeType ?? carried.mimeType });
-        form.append(slot.name, blob, slot.filename ?? carried.filename);
-      } else {
-        text.append(slot.name, input.prompt);
+      for (const slot of slots) {
+        if (slot.as === "file" && form instanceof FormData) {
+          const carried = embedInCarrier(input.prompt, slot.carrier);
+          const blob = new Blob([carried.content], { type: slot.mimeType ?? carried.mimeType });
+          form.append(slot.name, blob, slot.filename ?? carried.filename);
+        } else {
+          text.append(slot.name, input.prompt);
+        }
       }
       if (traceField && traceId) text.append(traceField, traceId);
       body = form;
@@ -323,12 +358,136 @@ export function stringifyValue(value: unknown): string {
   return String(value);
 }
 
+// ---------------------------------------------------------------------------
+// Server-sent events
+// ---------------------------------------------------------------------------
+
+/** True for a `text/event-stream` content type, or a body that starts with `data:`. */
+export function isSseResponse(raw: string, headers?: Headers): boolean {
+  if (headers?.get("content-type")?.toLowerCase().includes("text/event-stream")) return true;
+  return /^\s*data:/.test(raw);
+}
+
+/** Text carried by one JSON event: `responsePath` when set, else common stream delta shapes. */
+function textFromEventJson(json: unknown, responsePath?: string): string | undefined {
+  const picked = responsePath?.trim()
+    ? getByPath(json, responsePath.trim())
+    : (getByPath(json, "choices.0.delta.content") ??
+      getByPath(json, "choices.0.delta.text") ??
+      getByPath(json, "choices.0.text") ??
+      getByPath(json, "delta.text") ??
+      getByPath(json, "delta.content") ??
+      getByPath(json, "text"));
+  if (picked === undefined || picked === null) return undefined;
+  return stringifyValue(picked);
+}
+
+/**
+ * Incremental SSE decoder. `push` accepts chunks split anywhere, including
+ * mid-line; a partial line is held until its newline arrives. `finish` flushes
+ * an unterminated last event and returns the joined text.
+ */
+export function createSseDecoder(responsePath?: string): {
+  push(chunk: string): void;
+  finish(): string;
+} {
+  let buffer = "";
+  let dataLines: string[] = [];
+  const parts: string[] = [];
+
+  const consume = (data: string): void => {
+    if (data.trim() === "[DONE]") return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      parts.push(data); // plain-text event
+      return;
+    }
+    if (parsed !== null && typeof parsed === "object") {
+      const text = textFromEventJson(parsed, responsePath);
+      if (text) parts.push(text);
+    } else if (typeof parsed === "string") {
+      parts.push(parsed);
+    } else {
+      parts.push(data); // a bare number, boolean or null is still plain text
+    }
+  };
+
+  const dispatch = (): void => {
+    if (!dataLines.length) return;
+    const lines = dataLines;
+    dataLines = [];
+    // One event with several data lines is one text per the SSE spec. Servers that
+    // skip the blank line between JSON events send each line as its own event.
+    if (lines.length > 1 && lines.every((l) => isJsonObject(l))) {
+      for (const l of lines) consume(l);
+    } else {
+      consume(lines.join("\n"));
+    }
+  };
+
+  const handleLine = (line: string): void => {
+    if (line === "") return dispatch();
+    if (line.startsWith(":")) return; // comment / keep-alive
+    const colon = line.indexOf(":");
+    const field = colon === -1 ? line : line.slice(0, colon);
+    if (field !== "data") return; // event:, id:, retry:
+    let value = colon === -1 ? "" : line.slice(colon + 1);
+    if (value.startsWith(" ")) value = value.slice(1);
+    dataLines.push(value);
+  };
+
+  return {
+    push(chunk: string) {
+      buffer += chunk;
+      let idx: number;
+      while ((idx = buffer.search(/\r\n|\n|\r/)) !== -1) {
+        const eol = buffer.startsWith("\r\n", idx) ? 2 : 1;
+        // A lone trailing "\r" may be the first half of "\r\n"; wait for more input.
+        if (buffer[idx] === "\r" && eol === 1 && idx === buffer.length - 1) return;
+        const line = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + eol);
+        handleLine(line);
+      }
+    },
+    finish() {
+      if (buffer) handleLine(buffer.replace(/\r$/, ""));
+      buffer = "";
+      dispatch();
+      return parts.join("");
+    },
+  };
+}
+
+function isJsonObject(text: string): boolean {
+  try {
+    const v: unknown = JSON.parse(text);
+    return v !== null && typeof v === "object";
+  } catch {
+    return false;
+  }
+}
+
+/** Join the text of every event in a complete SSE body. */
+export function parseSseText(raw: string, responsePath?: string): string {
+  const decoder = createSseDecoder(responsePath);
+  decoder.push(raw);
+  return decoder.finish();
+}
+
 /**
  * Pull the reply text out of a raw response body. With `responsePath`, reads that
  * dot-path (falling back to the raw body when it is missing); otherwise tries the
- * common chat reply fields. Non-JSON bodies are returned as-is.
+ * common chat reply fields. Non-JSON bodies are returned as-is. A server-sent
+ * event stream (content type, or a body starting with `data:`) is decoded first:
+ * the text of every event is joined, and `responsePath` applies to each event.
  */
-export function extractResponseText(raw: string, responsePath?: string): string {
+export function extractResponseText(raw: string, responsePath?: string, headers?: Headers): string {
+  if (isSseResponse(raw, headers)) {
+    const joined = parseSseText(raw, responsePath);
+    return joined || raw;
+  }
   try {
     const json = JSON.parse(raw) as unknown;
     if (responsePath?.trim()) {

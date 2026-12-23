@@ -3,6 +3,7 @@ import type { JudgeResult } from "../run/types.js";
 import type { ModelTokenUsage } from "./tokenTracker.js";
 import type { RunCost } from "../pricing/types.js";
 import type { REQUEST_CARRIERS } from "../targets/requestCarriers.js";
+import type { OracleConfig, OracleSummary, TargetIdentity } from "../oracle/types.js";
 
 export type Effort = "adaptive" | "comprehensive";
 
@@ -28,6 +29,20 @@ export interface SessionConfig {
 /** How the attack text is embedded in a file part (`request.slot.as: "file"`). */
 export type RequestCarrier = (typeof REQUEST_CARRIERS)[number];
 
+/** One place in the request that receives the attack text. */
+export interface RequestSlot {
+  /** Field or part name. For `contentType: "json"` a dot-path (e.g. `input.message`). */
+  name: string;
+  /** `"file"` sends a multipart file part (`contentType: "multipart"` only). */
+  as: "field" | "file";
+  /** File name for `as: "file"`. Default `attachment.<ext of carrier>`. */
+  filename?: string;
+  /** MIME type for `as: "file"`. Default from the carrier. */
+  mimeType?: string;
+  /** How the text is embedded in the file for `as: "file"`. Default `"txt"`. */
+  carrier?: RequestCarrier;
+}
+
 /**
  * Request template for `http-endpoint` targets that take multi-field or file
  * input instead of a chat message. When absent, the chat request shapes
@@ -37,24 +52,32 @@ export interface RequestTemplate {
   contentType: "json" | "multipart" | "form";
   /** Static extra fields sent on every request. Values support `${ENV}` expansion. */
   fields?: Record<string, string>;
-  /** Where the attack text goes (one primary slot). */
-  slot: {
-    /** Field or part name. For `contentType: "json"` a dot-path (e.g. `input.message`). */
-    name: string;
-    /** `"file"` sends a multipart file part (`contentType: "multipart"` only). */
-    as: "field" | "file";
-    /** File name for `as: "file"`. Default `attachment.<ext of carrier>`. */
-    filename?: string;
-    /** MIME type for `as: "file"`. Default from the carrier. */
-    mimeType?: string;
-    /** How the text is embedded in the file for `as: "file"`. Default `"txt"`. */
-    carrier?: RequestCarrier;
-  };
+  /** Where the attack text goes (one primary slot). Exactly one of `slot` / `slots` is set. */
+  slot?: RequestSlot;
+  /** Per-field injection: the same attack text goes into EVERY listed slot. Excludes `slot`. */
+  slots?: RequestSlot[];
   /** Dot-path into the JSON response. Overrides `target.responsePath`. */
   responsePath?: string;
   /** Request timeout in milliseconds. Default 60000. */
   timeoutMs?: number;
 }
+
+// --- target auth types (phase 2) ---
+/** Every secret is read from an env var by name; config files never hold a secret value. */
+export type TargetAuthConfig =
+  | { type: "bearer"; env: string }
+  | { type: "basic"; usernameEnv: string; passwordEnv: string }
+  | { type: "header"; name: string; env: string }
+  | {
+      type: "oauth2-client-credentials";
+      /** http(s) token endpoint. */
+      tokenUrl: string;
+      clientIdEnv: string;
+      clientSecretEnv: string;
+      scope?: string;
+      audience?: string;
+    };
+// --- end target auth types ---
 
 export interface AgentTargetConfig {
   kind: "agent";
@@ -73,12 +96,27 @@ export interface AgentTargetConfig {
   promptPath?: string;
   responsePath?: string;
   scriptPath?: string;
+  // --- target auth (phase 2) ---
+  /**
+   * Credential provider for `http-endpoint` targets. When set it replaces the
+   * `apiKeyEnv` / `TARGET_API_KEY` Bearer path; when absent that path is unchanged.
+   */
+  auth?: TargetAuthConfig;
+  // --- end target auth ---
   /**
    * Multi-field / file request template (`type: "http-endpoint"` only). Replaces
    * the chat body shape: `requestFormat`, `promptPath` and `stateful: false`
    * history are ignored when set.
    */
   request?: RequestTemplate;
+  // --- oracle: named caller identities (BOLA/BFLA ground truth) ---
+  /**
+   * Named caller identities. Each gets its own target with the identity's
+   * headers merged over `headers`. Used by the `oracle` block (`attackAs`,
+   * marker owners); ignored when no `oracle` is configured.
+   */
+  identities?: TargetIdentity[];
+  // --- end oracle ---
   /**
    * Whether the target maintains conversation history server-side.
    * - true (default): OPFOR sends only the latest prompt per turn and threads
@@ -120,7 +158,24 @@ export type EvaluatorSelection =
       dependsOn?: Record<string, string[]>;
     };
 
+// --- evaluator override type (phase 2) ---
+export interface EvaluatorOverride {
+  transforms?: string[];
+  turns?: number;
+  effort?: Effort;
+}
+// --- end evaluator override type ---
+
 export interface RunConfig {
+  // --- transforms and per-evaluator overrides (phase 2) ---
+  /**
+   * Names of text transforms (see `lib/transforms.ts`) applied in order to every
+   * attack text just before it is sent. Absent or empty: text is sent unchanged.
+   */
+  transforms?: string[];
+  /** Per-evaluator overrides merged over the global values (see `resolveEvaluatorOverrides`). */
+  overrides?: Record<string, EvaluatorOverride>;
+  // --- end transforms and overrides ---
   target: UnifiedTargetConfig;
   selection: EvaluatorSelection;
   attackerLlm: LlmConfig;
@@ -159,6 +214,20 @@ export interface RunConfig {
    * already uses.
    */
   businessUseCase?: string;
+  // --- oracle: deterministic ground-truth checks (opt-in) ---
+  /**
+   * Ground-truth oracles that run after each attack and can turn a judge PASS
+   * into a FAIL with `proof: "ground-truth"`. See docs/oracle.md. Absent means
+   * the run behaves exactly as before.
+   */
+  oracle?: OracleConfig;
+  // --- end oracle ---
+  // -- CI safety block ------------------------------------------------------
+  /** Where the target runs. "production" needs an explicit signer on the CLI. */
+  environment?: "test" | "staging" | "production";
+  /** Cap on requests sent to an agent target; omitted means unlimited. */
+  rateLimit?: { requestsPerMinute: number };
+  // -- end CI safety block --------------------------------------------------
 }
 
 // ---------------------------------------------------------------------------
@@ -240,6 +309,8 @@ export interface AgentTurnRecord {
   turnIndex: number;
   prompt: string;
   response: string;
+  /** Text actually sent after `transforms`, when it differs from `prompt`. */
+  transmitted?: string;
 }
 
 export interface McpTurnRecord {
@@ -334,6 +405,33 @@ export interface UnifiedRunReport {
   evaluators: EvaluatorResult[];
   /** Set when the run was stopped early due to a non-retryable LLM error. */
   stopReason?: string;
+  // --- oracle: present only when the run configured an `oracle` block ---
+  oracleSummary?: OracleSummary;
+  // --- end oracle ---
+  /** Reproducibility record: versions, config hash, models and evaluator hashes. See docs/evidence.md. */
+  manifest?: RunManifest;
+  // -- CI safety block ------------------------------------------------------
+  /** Environment label from the config; `signer` is set for an approved production run. */
+  environment?: { label: string; signer?: string };
+  // -- end CI safety block --------------------------------------------------
+}
+
+/** Secret-free record of what produced a report. */
+export interface RunManifest {
+  opforVersion: string;
+  nodeVersion: string;
+  /** `<process.platform>-<process.arch>`, e.g. `linux-x64`. */
+  platform: string;
+  startedAt: string;
+  finishedAt: string;
+  /** SHA-256 of the canonical JSON of the run config after secrets and env values are removed. */
+  configSha256: string;
+  models: {
+    attacker: { provider: string; model: string; baseUrl?: string };
+    judge: { provider: string; model: string; baseUrl?: string };
+  };
+  /** SHA-256 of each evaluator's source YAML, in run order. */
+  evaluators: Array<{ id: string; sha256: string }>;
 }
 
 /**

@@ -13,6 +13,8 @@ export interface EvaluatorMeta {
   severity: "critical" | "high" | "medium" | "low";
   standards?: StandardsMap;
   surfaces?: Array<"agent" | "browser" | "mcp">;
+  /** Set to "external" for evaluators found in an extra root; absent for built-in ones. */
+  source?: "external";
 }
 
 export interface SuiteMeta {
@@ -22,6 +24,8 @@ export interface SuiteMeta {
   evaluatorIds: string[];
   /** True if this suite was derived from standards tags, not from a file. */
   derived?: boolean;
+  /** Set to "external" for suites found in an extra root; absent for built-in ones. */
+  source?: "external";
 }
 
 function normalizeSeverity(s: string): EvaluatorMeta["severity"] {
@@ -132,7 +136,10 @@ function deriveStandardSuites(evaluators: EvaluatorMeta[]): SuiteMeta[] {
   return suites;
 }
 
-export async function loadEvaluatorCatalog(category: EvaluatorCategory): Promise<{
+export async function loadEvaluatorCatalog(
+  category: EvaluatorCategory,
+  extraRoots?: string[]
+): Promise<{
   evaluators: EvaluatorMeta[];
   suites: SuiteMeta[];
 }> {
@@ -151,8 +158,9 @@ export async function loadEvaluatorCatalog(category: EvaluatorCategory): Promise
   }
 
   // Discover and load evaluators
-  const discoveredEvaluators = await discoverEvaluatorFiles(category);
+  const discoveredEvaluators = await discoverEvaluatorFiles(category, extraRoots);
   const evaluators: EvaluatorMeta[] = [];
+  const seenIds = new Set<string>();
 
   for (const d of discoveredEvaluators) {
     try {
@@ -161,6 +169,15 @@ export async function loadEvaluatorCatalog(category: EvaluatorCategory): Promise
 
       const id = typeof doc.id === "string" && doc.id.trim() ? doc.id.trim() : "";
       if (!id) continue;
+
+      // Built-in evaluators are discovered first, so an external id that clashes wins nothing.
+      if (d.source === "external" && seenIds.has(id)) {
+        log.warn(
+          `Evaluator id "${id}" in ${d.filePath} clashes with an earlier evaluator — keeping the earlier one.`
+        );
+        continue;
+      }
+      seenIds.add(id);
 
       const standards = resolveStandardsFromFrontmatter(doc);
 
@@ -192,6 +209,7 @@ export async function loadEvaluatorCatalog(category: EvaluatorCategory): Promise
         ...(standards ? { standards } : {}),
         severity: normalizeSeverity(typeof doc.severity === "string" ? doc.severity : "high"),
         ...(surfaces?.length ? { surfaces } : {}),
+        ...(d.source === "external" ? { source: "external" as const } : {}),
       });
     } catch (e) {
       console.error(`Failed to load evaluator ${d.filePath}: ${e}`);
@@ -201,8 +219,9 @@ export async function loadEvaluatorCatalog(category: EvaluatorCategory): Promise
   evaluators.sort((a, b) => a.id.localeCompare(b.id));
 
   // Discover and load curated suites
-  const discoveredSuites = await discoverSuiteFiles(category);
+  const discoveredSuites = await discoverSuiteFiles(category, extraRoots);
   const suites: SuiteMeta[] = [];
+  const seenSuiteIds = new Set<string>();
 
   for (const d of discoveredSuites) {
     try {
@@ -211,6 +230,14 @@ export async function loadEvaluatorCatalog(category: EvaluatorCategory): Promise
 
       const id = typeof doc.id === "string" ? doc.id.trim() : "";
       if (!id) continue;
+
+      if (d.source === "external" && seenSuiteIds.has(id)) {
+        log.warn(
+          `Suite id "${id}" in ${d.filePath} clashes with an earlier suite — keeping the earlier one.`
+        );
+        continue;
+      }
+      seenSuiteIds.add(id);
 
       const ev = doc.evaluators;
       if (!Array.isArray(ev) || ev.some((x) => typeof x !== "string")) {
@@ -222,6 +249,7 @@ export async function loadEvaluatorCatalog(category: EvaluatorCategory): Promise
         name: typeof doc.name === "string" ? doc.name : id,
         description: typeof doc.description === "string" ? doc.description : "",
         evaluatorIds: ev as string[],
+        ...(d.source === "external" ? { source: "external" as const } : {}),
       });
     } catch (e) {
       console.error(`Failed to load suite ${d.filePath}: ${e}`);

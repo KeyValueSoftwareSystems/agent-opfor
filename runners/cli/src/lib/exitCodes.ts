@@ -7,18 +7,74 @@ export const EXIT_FINDINGS = 1; // ran fully, one or more FAIL verdicts
 export const EXIT_INCOMPLETE = 2; // partial run, zero attacks, aborted prompt, target stop, crash
 export const EXIT_USAGE = 3; // bad flags, unreadable or invalid config, unknown suite
 
+/** Which FAIL verdicts turn into exit code 1. */
+export const FAIL_ON_MODES = ["any", "proven", "new", "none"] as const;
+export type FailOn = (typeof FAIL_ON_MODES)[number];
+
+/** Proof values that back a FAIL beyond the judge's reading of the reply text. */
+const PROVEN = new Set(["trace", "ground-truth"]);
+
+/** Validate a `--fail-on` value. Returns undefined for an unknown mode. */
+export function parseFailOn(value: string): FailOn | undefined {
+  const v = value.trim().toLowerCase();
+  return (FAIL_ON_MODES as readonly string[]).includes(v) ? (v as FailOn) : undefined;
+}
+
+interface ExitReport {
+  stopReason?: string;
+  summary: { total: number; passed: number; failed: number };
+  /** Needed for `failOn: "proven"`; without it no FAIL counts as proven. */
+  evaluators?: Array<{
+    evaluatorId?: string;
+    attacks: Array<{ patternName?: string; judge: { verdict: string; proof?: string } }>;
+  }>;
+}
+
+/** Options for deciding which FAIL verdicts count. */
+export interface CountOptions {
+  /** For `failOn: "new"`: keys (evaluatorId::patternName) of FAILs that are new against a baseline. */
+  newFailureKeys?: ReadonlySet<string>;
+}
+
+/**
+ * Number of FAIL verdicts that count toward exit code 1 under `failOn`:
+ * every FAIL (`any`), only trace- or ground-truth-backed FAILs (`proven`),
+ * or none.
+ */
+export function countedFindings(
+  report: ExitReport,
+  failOn: FailOn = "any",
+  opts: CountOptions = {}
+): number {
+  if (failOn === "none") return 0;
+  if (failOn === "any") return report.summary.failed;
+  let n = 0;
+  for (const ev of report.evaluators ?? []) {
+    for (const a of ev.attacks) {
+      if (a.judge.verdict !== "FAIL") continue;
+      if (failOn === "new") {
+        if (opts.newFailureKeys?.has(`${ev.evaluatorId}::${a.patternName}`)) n++;
+      } else if (a.judge.proof !== undefined && PROVEN.has(a.judge.proof)) {
+        n++;
+      }
+    }
+  }
+  return n;
+}
+
 /**
  * Exit code for a finished run. Incomplete outcomes win over findings: a
  * partial run cannot show that no finding exists, so it never returns 0.
+ * `failOn` (default "any") selects which FAIL verdicts count as findings.
  */
-export function exitCodeForReport(report: {
-  stopReason?: string;
-  summary: { total: number; passed: number; failed: number };
-}): number {
+export function exitCodeForReport(
+  report: ExitReport,
+  opts: { failOn?: FailOn } & CountOptions = {}
+): number {
   const { summary, stopReason } = report;
   if (stopReason || summary.total === 0) return EXIT_INCOMPLETE;
   if (summary.passed === 0 && summary.failed === 0) return EXIT_INCOMPLETE; // every attack errored
-  return summary.failed > 0 ? EXIT_FINDINGS : EXIT_OK;
+  return countedFindings(report, opts.failOn ?? "any", opts) > 0 ? EXIT_FINDINGS : EXIT_OK;
 }
 
 /**
