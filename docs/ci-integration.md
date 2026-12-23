@@ -2,7 +2,7 @@
 
 Run Opfor in a GitHub Actions workflow with the composite action in this repo (`action.yml`). The action installs the CLI, runs `opfor run`, uploads the reports as an artifact, and can publish SARIF results to GitHub code scanning.
 
-> The action uses the `opfor run` flags `--ci`, `--report-dir`, `--outputs-file`, `--fail-on`, and `--format`. Use an Opfor CLI version that ships these flags.
+> The action uses the `opfor run` flags `--ci`, `--output`, `--outputs-file`, `--fail-on`, and `--format`. Use an Opfor CLI version that ships these flags.
 
 ## Usage
 

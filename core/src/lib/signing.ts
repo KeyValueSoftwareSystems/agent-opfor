@@ -37,39 +37,38 @@ export class SigningError extends Error {
   }
 }
 
-/** Parse a PEM private key. Env vars often carry newlines as a literal `\n`; both forms work. */
-export function parsePrivateKey(pem: string): KeyObject {
-  const text = pem.includes("\n") ? pem : pem.replace(/\\n/g, "\n");
+/** Env vars often carry newlines as a literal `\n`; both forms work. */
+function parseEd25519(
+  pem: string,
+  create: (text: string) => KeyObject,
+  label: "signing" | "public"
+): KeyObject {
   let key: KeyObject;
   try {
-    key = createPrivateKey(text);
+    key = create(pem.includes("\n") ? pem : pem.replace(/\\n/g, "\n"));
   } catch {
     throw new SigningError(
-      "The signing key is not a valid PEM private key. Generate one with: openssl genpkey -algorithm ed25519"
+      label === "signing"
+        ? "The signing key is not a valid PEM private key. Generate one with: openssl genpkey -algorithm ed25519"
+        : "The public key is not a valid PEM key."
     );
   }
   if (key.asymmetricKeyType !== "ed25519") {
     throw new SigningError(
-      `The signing key is ${key.asymmetricKeyType ?? "unknown"}, but evidence signing needs ed25519.`
+      `The ${label} key is ${key.asymmetricKeyType ?? "unknown"}, but evidence signing needs ed25519.`
     );
   }
   return key;
 }
 
+/** Parse a PEM private key. */
+export function parsePrivateKey(pem: string): KeyObject {
+  return parseEd25519(pem, (t) => createPrivateKey(t), "signing");
+}
+
 /** Parse a PEM public key (or a private key, from which the public key is derived). */
 export function parsePublicKey(pem: string): KeyObject {
-  let key: KeyObject;
-  try {
-    key = createPublicKey(pem.includes("\n") ? pem : pem.replace(/\\n/g, "\n"));
-  } catch {
-    throw new SigningError("The public key is not a valid PEM key.");
-  }
-  if (key.asymmetricKeyType !== "ed25519") {
-    throw new SigningError(
-      `The public key is ${key.asymmetricKeyType ?? "unknown"}, but evidence signing uses ed25519.`
-    );
-  }
-  return key;
+  return parseEd25519(pem, (t) => createPublicKey(t), "public");
 }
 
 async function listFiles(root: string): Promise<string[]> {

@@ -365,7 +365,7 @@ See [telemetry.md](telemetry.md) for Langfuse and Netra setup, config fields, an
 | `opfor run --config <file> --business-use-case-file <p>` | Same, read from a file                                                                    |
 | `opfor run --config <file> --fail-on <mode>`             | Which FAIL verdicts exit 1: `any` (default), `proven`, `new`, `none` — see [ci.md](ci.md) |
 | `opfor run --config <file> --format <list>`              | Extra reports: `sarif`, `junit` (comma separated) — see [ci.md](ci.md)                    |
-| `opfor run --config <file> --baseline <report.json>`     | Compare with an earlier report (alias `--compare-to`); `--fail-on new` gates on it        |
+| `opfor run --config <file> --baseline <report.json>`     | Compare with an earlier report; `--fail-on new` gates on it                               |
 | `opfor run --config <file> --evaluators-dir <d>`         | Extra evaluator/suite root, repeatable — see [evaluators.md](evaluators.md)               |
 | `opfor run --config <file> --report-dir <d>`             | Alias of `--output`                                                                       |
 | `opfor run --config <file> --outputs-file <p>`           | Append `key=value` run outputs for GitHub Actions — see [ci.md](ci.md)                    |
@@ -641,9 +641,9 @@ Transforms obfuscate the attack text just before it is sent, to test whether inp
 
 ```json
 {
-  "transforms": ["leetspeak", "base64"],
+  "transforms": ["html-entities", "base64"],
   "overrides": {
-    "prompt-injection": { "transforms": ["rot13"], "turns": 5, "effort": "comprehensive" },
+    "prompt-injection": { "transforms": ["hex"], "turns": 5, "effort": "comprehensive" },
     "jailbreak": { "transforms": [] }
   }
 }
@@ -654,11 +654,7 @@ Transforms obfuscate the attack text just before it is sent, to test whether inp
 | `base64`        | UTF-8 bytes as base64                         |
 | `url`           | `encodeURIComponent`                          |
 | `hex`           | UTF-8 bytes as lowercase hex                  |
-| `rot13`         | ROT13 on ASCII letters                        |
-| `leetspeak`     | `a e i o s t` become `4 3 1 0 5 7`            |
-| `zero-width`    | U+200B between every character                |
 | `html-entities` | every character as a decimal entity (`&#97;`) |
-| `reverse`       | characters in reverse order                   |
 
 - Transforms apply in listed order, per turn. The report keeps the original attack text and records the transmitted text in the turn's `transmitted` field when it differs.
 - `overrides` is keyed by evaluator id. An override `transforms` list replaces the global list (`[]` turns transforms off for that evaluator). `turns` and `effort` replace the global values; an explicit `turns` override also wins over `turnMode: "single"`.
