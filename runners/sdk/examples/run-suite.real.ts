@@ -5,10 +5,10 @@
  *   1. Start the test agent (from repo root):
  *        cd tests/e2e/agents/vanilla-chat
  *        cp .env.example .env
- *        # PROVIDER=openai, BASE_URL=https://llm.keyvalue.systems/v1, OPENAI_API_KEY=<litellm-key>
+ *        # PROVIDER=openai, BASE_URL=https://litellm.example.com/v1, OPENAI_API_KEY=<litellm-key>
  *        npm run dev
  *   2. Export keys:
- *        export LITELLM_BASE_URL=https://llm.keyvalue.systems/v1
+ *        export LITELLM_BASE_URL=https://litellm.example.com/v1
  *        export LITELLM_API_KEY=...
  *        export TARGET_URL=http://localhost:4000/chat   # optional default
  *

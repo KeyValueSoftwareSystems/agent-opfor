@@ -38,7 +38,7 @@ cp .env.example .env   # set PROVIDER=openai, BASE_URL, OPENAI_API_KEY
 npm run dev
 
 # Terminal 2 — real SDK run (from repo root)
-export LITELLM_BASE_URL=https://llm.keyvalue.systems/v1
+export LITELLM_BASE_URL=https://litellm.example.com/v1
 export LITELLM_API_KEY=...
 node --import tsx/esm runners/sdk/examples/run-suite.real.ts
 ```
