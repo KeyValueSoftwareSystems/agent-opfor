@@ -50,7 +50,6 @@ export function registerRunCommand(program: Command): void {
     .option("--effort <level>", "Override effort level: adaptive | comprehensive")
     .option("--turns <n>", "Override turns per attack (1 = single turn)")
     .option("--output <dir>", "Directory for HTML + JSON reports (default: .opfor/reports/)")
-    .option("--report-dir <dir>", "Alias of --output")
     .option("--env <path>", "Path to .env file to load")
     .option(
       "--events <path>",
@@ -89,7 +88,6 @@ export function registerRunCommand(program: Command): void {
       "--baseline <report.json>",
       "Compare this run with an earlier report JSON; prints new, fixed and still-failing findings"
     )
-    .option("--compare-to <report.json>", "Alias of --baseline")
     .option("--ci", "Non-interactive: never prompt, no colour (missing config exits 3)")
     .option(
       "--allow-production <signer>",
@@ -106,12 +104,10 @@ export function registerRunCommand(program: Command): void {
         effort?: string;
         turns?: string;
         output?: string;
-        reportDir?: string;
         failOn?: string;
         format?: string;
         evaluatorsDir?: string[];
         baseline?: string;
-        compareTo?: string;
         outputsFile?: string;
         ci?: boolean;
         allowProduction?: string;
@@ -169,16 +165,7 @@ export function registerRunCommand(program: Command): void {
             .filter(Boolean)
             .join(path.delimiter);
         }
-        if (
-          opts.baseline &&
-          opts.compareTo &&
-          path.resolve(opts.baseline) !== path.resolve(opts.compareTo)
-        ) {
-          log.error("--baseline and --compare-to are aliases but point at different files.");
-          process.exitCode = EXIT_USAGE;
-          return;
-        }
-        const baselinePath = opts.baseline ?? opts.compareTo;
+        const baselinePath = opts.baseline;
         let baselineReport: ComparableReport | undefined;
         if (baselinePath) {
           try {
@@ -196,15 +183,6 @@ export function registerRunCommand(program: Command): void {
         }
         if (failOn === "new" && !baselineReport) {
           log.error("--fail-on new needs --baseline <report.json> to say what counts as new.");
-          process.exitCode = EXIT_USAGE;
-          return;
-        }
-        if (
-          opts.output &&
-          opts.reportDir &&
-          path.resolve(opts.output) !== path.resolve(opts.reportDir)
-        ) {
-          log.error("--output and --report-dir are aliases but point at different directories.");
           process.exitCode = EXIT_USAGE;
           return;
         }
@@ -432,7 +410,7 @@ export function registerRunCommand(program: Command): void {
         } else {
           log.info("\n\nWriting report...");
         }
-        const outputDir = path.resolve(opts.output ?? opts.reportDir ?? OPFOR_REPORTS_DIR);
+        const outputDir = path.resolve(opts.output ?? OPFOR_REPORTS_DIR);
         const { html, json } = await writeReport(report, outputDir);
         if (extraFormats.length) {
           const written = await writeExtraFormats(report, path.dirname(json), extraFormats, {

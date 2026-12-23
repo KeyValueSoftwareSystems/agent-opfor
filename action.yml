@@ -67,7 +67,7 @@ runs:
         opfor run \
           --config "$OPFOR_CONFIG" \
           --ci \
-          --report-dir "$OPFOR_REPORT_DIR" \
+          --output "$OPFOR_REPORT_DIR" \
           --outputs-file "$GITHUB_OUTPUT" \
           --fail-on "$OPFOR_FAIL_ON" \
           --format sarif,junit

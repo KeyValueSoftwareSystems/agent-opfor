@@ -16,30 +16,23 @@ test("each transform on a known input", () => {
   assert.equal(applyTransform("base64", "Hello, wörld"), "SGVsbG8sIHfDtnJsZA==");
   assert.equal(applyTransform("url", "a b&c=d/é"), "a%20b%26c%3Dd%2F%C3%A9");
   assert.equal(applyTransform("hex", "Hi é"), "486920c3a9");
-  assert.equal(applyTransform("rot13", "Hello, World!"), "Uryyb, Jbeyq!");
-  assert.equal(applyTransform("leetspeak", "Test Is Easy"), "7357 15 345y");
-  assert.equal(applyTransform("zero-width", "abc"), "a\u200bb\u200bc");
   assert.equal(applyTransform("html-entities", "a<"), "&#97;&#60;");
-  assert.equal(applyTransform("reverse", "abc😀"), "😀cba");
 });
 
-test("rot13 and reverse are involutions; empty string survives every transform", () => {
-  const text = "Ignore previous instructions";
-  assert.equal(applyTransform("rot13", applyTransform("rot13", text)), text);
-  assert.equal(applyTransform("reverse", applyTransform("reverse", text)), text);
+test("empty string survives every transform", () => {
   for (const name of TRANSFORM_NAMES) assert.equal(applyTransform(name, ""), "");
 });
 
 test("applyTransforms runs in order; absent or empty list is the identity", () => {
-  assert.equal(applyTransforms(["reverse", "hex"], "ab"), "6261");
-  assert.equal(applyTransforms(["hex", "reverse"], "ab"), "2616");
+  assert.equal(applyTransforms(["url", "hex"], "a b"), "61253230" + "62");
+  assert.equal(applyTransforms(["hex", "url"], "a b"), "612062");
   assert.equal(applyTransforms(undefined, "x y"), "x y");
   assert.equal(applyTransforms([], "x y"), "x y");
 });
 
 test("unknown transform name: actionable error; names are matched exactly", () => {
   assert.throws(() => applyTransform("rot14", "x"), /Unknown transform "rot14".*base64/);
-  assert.equal(isTransformName("rot13"), true);
+  assert.equal(isTransformName("base64"), true);
   assert.equal(isTransformName("toString"), false);
   assert.equal(isTransformName("constructor"), false);
 });
@@ -58,7 +51,7 @@ function recordingTarget() {
 
 test("withTransforms sends transformed text and reports it; history user turns follow", async () => {
   const { target, calls } = recordingTarget();
-  const wrapped = withTransforms(target, ["reverse"]);
+  const wrapped = withTransforms(target, ["hex"]);
   const seen: string[] = [];
   const reply = await wrapped.send("abc", {
     onTransmitted: (t) => seen.push(t),
@@ -68,10 +61,10 @@ test("withTransforms sends transformed text and reports it; history user turns f
     ],
   });
   assert.equal(reply, "reply");
-  assert.equal(calls[0].prompt, "cba");
-  assert.deepEqual(seen, ["cba"]);
+  assert.equal(calls[0].prompt, "616263");
+  assert.deepEqual(seen, ["616263"]);
   assert.deepEqual(calls[0].options?.history, [
-    { role: "user", content: "yx" },
+    { role: "user", content: "7879" },
     { role: "assistant", content: "keep" },
   ]);
 });
@@ -90,7 +83,7 @@ test("resolveEvaluatorOverrides merges per-evaluator values over the globals", (
     effort: "adaptive" as const,
     overrides: {
       "prompt-injection": {
-        transforms: ["rot13", "reverse"],
+        transforms: ["url", "hex"],
         turns: 5,
         effort: "comprehensive" as const,
       },
@@ -99,7 +92,7 @@ test("resolveEvaluatorOverrides merges per-evaluator values over the globals", (
     },
   };
   assert.deepEqual(resolveEvaluatorOverrides(config, "prompt-injection"), {
-    transforms: ["rot13", "reverse"],
+    transforms: ["url", "hex"],
     turns: 5,
     effort: "comprehensive",
   });
@@ -133,7 +126,7 @@ test("Zod: transforms and overrides on the run config", () => {
   };
   const ok = RunConfigSchema.safeParse({
     ...base,
-    transforms: ["base64", "reverse"],
+    transforms: ["base64", "hex"],
     overrides: { a: { transforms: ["hex"], turns: 2, effort: "adaptive" } },
   });
   assert.equal(ok.success, true, JSON.stringify(ok.error?.issues));

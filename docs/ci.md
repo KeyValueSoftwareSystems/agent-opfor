@@ -28,7 +28,7 @@ An unknown mode exits `3` and lists the valid values.
 
 ## Baseline comparison
 
-`--baseline <report.json>` (alias `--compare-to`) compares the run with an earlier report JSON. Findings are matched by evaluator id and pattern name. The console prints the new, fixed and still-failing findings, and `comparison.md` is written next to the report. With `--fail-on new`, only new FAILs exit `1`. An unreadable baseline exits `3`.
+`--baseline <report.json>` compares the run with an earlier report JSON. Findings are matched by evaluator id and pattern name. The console prints the new, fixed and still-failing findings, and `comparison.md` is written next to the report. With `--fail-on new`, only new FAILs exit `1`. An unreadable baseline exits `3`.
 
 ## Extra report formats
 
@@ -58,7 +58,6 @@ The file is written only when a report exists. A config or usage error (`3`) exi
 ## Other CI flags
 
 - `--ci` never prompts and turns colour off. Without `--config`, it exits `3` with a message instead of starting the setup wizard.
-- `--report-dir <dir>` is an alias of `--output`. Passing both with different directories exits `3`.
 
 ## Environment gate
 
@@ -110,7 +109,7 @@ jobs:
         run: >
           opfor run --config opfor.config.json --ci
           --fail-on proven
-          --report-dir opfor-reports
+          --output opfor-reports
           --outputs-file "$GITHUB_OUTPUT"
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
