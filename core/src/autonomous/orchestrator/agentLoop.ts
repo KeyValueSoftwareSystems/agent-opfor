@@ -125,6 +125,12 @@ export interface BuildAgentSpec {
   /** Stop the loop right after a step that calls this tool (the commander's submit_report). */
   stopOnTool?: string;
   /**
+   * A tool the agent must end on. When set, every step must call a tool (`toolChoice:
+   * "required"`, so a text-only turn cannot end the loop early) and the last allowed step is
+   * restricted to this tool alone, so the loop cannot run out its step ceiling without it.
+   */
+  finalTool?: string;
+  /**
    * Stop after the current step once this signal aborts. Providers also cancel the in-flight
    * request on abort, but this makes the stop independent of provider behaviour.
    */
@@ -149,12 +155,26 @@ export function buildAgent(spec: BuildAgentSpec): ToolLoopAgent<never, ToolSet> 
     () => spec.signal?.aborted === true,
     ...(spec.stopOnTool ? [hasToolCall(spec.stopOnTool)] : []),
   ];
+  const finalTool = spec.finalTool;
   return new ToolLoopAgent({
     id: spec.agentId,
     model: spec.model,
     instructions: spec.instructions,
     tools: spec.tools,
     stopWhen,
+    ...(finalTool
+      ? {
+          toolChoice: "required" as const,
+          // stepNumber is zero-based, so the last step the ceiling allows is maxSteps - 1.
+          prepareStep: ({ stepNumber }: { stepNumber: number }) =>
+            stepNumber >= spec.maxSteps - 1
+              ? {
+                  toolChoice: { type: "tool" as const, toolName: finalTool },
+                  activeTools: [finalTool],
+                }
+              : undefined,
+        }
+      : {}),
   });
 }
 

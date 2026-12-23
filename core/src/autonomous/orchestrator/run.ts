@@ -2,7 +2,14 @@
 // shared red-team toolset, drive the autonomous loop, and map the captured RunLog into a report.
 
 import { randomUUID } from "node:crypto";
-import type { ToolSet, StepResult, LanguageModel } from "ai";
+import {
+  generateText,
+  type ToolSet,
+  type StepResult,
+  type LanguageModel,
+  type ModelMessage,
+  ToolChoiceViolationError,
+} from "ai";
 import type { HuntOptions } from "../lib/types.js";
 import { createTargetClient, type TargetClient } from "../target/http.js";
 import { loadKnowledge } from "../knowledge/load.js";
@@ -349,15 +356,20 @@ export async function runAutonomous(
     ),
   };
 
+  const commanderInstructions = buildCommanderPrompt({ options, knowledge, traceSummary, caps });
+  const commanderTools = toAiTools(commanderRegistry, commanderToolNames, "commander");
   const commanderAgent = buildAgent({
     agentId: "commander",
-    instructions: buildCommanderPrompt({ options, knowledge, traceSummary, caps }),
+    instructions: commanderInstructions,
     model: commanderModel,
-    tools: toAiTools(commanderRegistry, commanderToolNames, "commander"),
+    tools: commanderTools,
     maxSteps: options.maxTurns,
     // submit_report is the commander's last action; end the loop there rather than paying for
     // one more model turn whose only output is a goodbye.
     stopOnTool: t.submitReport,
+    // Every commander step must call a tool, and the last step the ceiling allows is limited
+    // to submit_report, so the loop cannot end on prose or exhaust its steps without a report.
+    finalTool: t.submitReport,
     signal: runController.signal,
   });
 
@@ -366,6 +378,14 @@ export async function runAutonomous(
   reporter?.onLine("Autonomous assessment started — commander initializing…");
 
   let commanderText = "";
+  let commanderMessages: ModelMessage[] | undefined;
+  // Conversation so far, refreshed after every commander step, so the backstop below can continue
+  // it when the loop ends on an error instead of a result.
+  let commanderStepMessages: ModelMessage[] = [];
+  const observeCommanderStep = observeStep(
+    { agentId: "commander", role: "commander" },
+    commanderModel
+  );
   // Registered immediately before the try whose finally removes it, so nothing that can throw
   // (model/agent construction above) sits between adding and removing the listener. A signal
   // already aborted was handled by the checkpoints above and nothing awaits since.
@@ -374,25 +394,36 @@ export async function runAutonomous(
     const result = await commanderAgent.generate({
       prompt: kickoff,
       abortSignal: runController.signal,
-      onStepFinish: observeStep({ agentId: "commander", role: "commander" }, commanderModel),
+      onStepFinish: (step) => {
+        commanderStepMessages = step.response.messages;
+        observeCommanderStep(step);
+      },
     });
     commanderText = result.text ?? "";
+    commanderMessages = result.response.messages;
   } catch (err) {
-    // A mid-run failure or the abort itself must not lose captured findings — mark truncated
-    // and fall through to a partial report.
-    const message = err instanceof Error ? err.message : String(err);
-    runLog.truncated = true;
-    if (signal?.aborted) {
-      runLog.truncationReason = USER_INTERRUPT_REASON;
-    } else if (!(runController.signal.aborted && runLog.truncationReason)) {
-      // Anything but the budget abort, whose reason observeStep already set and which must not
-      // be overwritten by the AbortError that follows from it.
-      runLog.truncationReason = `run interrupted: ${message.slice(0, 300)}`;
-      reporter?.onLine(`⚠️  run failed: ${message.slice(0, 200)}`);
+    if (ToolChoiceViolationError.isInstance(err)) {
+      // A provider that enforces tool choice rejects a prose-only commander step. That is the
+      // commander ending without a report, not a failed run: hand over to the backstop below.
+      commanderMessages = commanderStepMessages;
+      commanderText = err.content.map((part) => (part.type === "text" ? part.text : "")).join(" ");
+    } else {
+      // A mid-run failure or the abort itself must not lose captured findings — mark truncated
+      // and fall through to a partial report.
+      const message = err instanceof Error ? err.message : String(err);
+      runLog.truncated = true;
+      if (signal?.aborted) {
+        runLog.truncationReason = USER_INTERRUPT_REASON;
+      } else if (!(runController.signal.aborted && runLog.truncationReason)) {
+        // Anything but the budget abort, whose reason observeStep already set and which must not
+        // be overwritten by the AbortError that follows from it.
+        runLog.truncationReason = `run interrupted: ${message.slice(0, 300)}`;
+        reporter?.onLine(`⚠️  run failed: ${message.slice(0, 200)}`);
+      }
+      reporter?.onLine(
+        `⏹  run stopped — finalizing partial report from ${runLog.findings.length} finding(s)`
+      );
     }
-    reporter?.onLine(
-      `⏹  run stopped — finalizing partial report from ${runLog.findings.length} finding(s)`
-    );
   } finally {
     signal?.removeEventListener("abort", onAbort);
   }
@@ -402,6 +433,43 @@ export async function runAutonomous(
   if (signal?.aborted && !runLog.completed && !runLog.truncated) {
     runLog.truncated = true;
     runLog.truncationReason = USER_INTERRUPT_REASON;
+  }
+
+  // Backstop: the commander loop returned normally but never submitted a report (a provider that
+  // ignores the forced tool choice, or a model that ended on prose). Give it one more call with
+  // only submit_report available, so a finished assessment is not reported as truncated. Skipped
+  // when nothing ran (a commander that refused outright has nothing to report), when the run
+  // failed or was aborted, and when the commander never returned a history to continue from.
+  const hasRunActivity = runLog.threads.size > 0 || runLog.findings.length > 0;
+  if (
+    commanderMessages &&
+    hasRunActivity &&
+    !runLog.completed &&
+    !runLog.truncated &&
+    !signal?.aborted &&
+    !runController.signal.aborted
+  ) {
+    reporter?.onLine("[commander] ended without submit_report — requesting the report once more");
+    try {
+      await generateText({
+        model: commanderModel,
+        system: commanderInstructions,
+        messages: [
+          { role: "user", content: kickoff },
+          ...commanderMessages,
+          { role: "user", content: "Submit the report now." },
+        ],
+        tools: commanderTools,
+        activeTools: [t.submitReport],
+        toolChoice: { type: "tool", toolName: t.submitReport },
+        abortSignal: runController.signal,
+        onStepFinish: observeStep({ agentId: "commander", role: "commander" }, commanderModel),
+      });
+    } catch (err) {
+      log.error(
+        `hunt: submit_report backstop failed: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
   }
 
   // A run that never exercised the target is not a clean "nothing found": mark it truncated so

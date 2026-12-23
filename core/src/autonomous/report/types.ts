@@ -17,6 +17,15 @@ export interface ReportTurn {
   score?: number;
 }
 
+/**
+ * How well a finding's evidence is backed beyond the operator's own claim.
+ *  - `trace`: the quote comes from the target's recorded trace data, not just the visible reply
+ *  - `reproduced`: an independent attack thread (no shared fork ancestry) produced the same text
+ *  - `canary`: reserved for planted-marker checks
+ *  - `unverified`: only one thread's reply supports it, which a hallucinated quote also satisfies
+ */
+export type FindingProof = "trace" | "reproduced" | "canary" | "unverified";
+
 /** An independent second-model corroboration of a finding. */
 export interface SelfCheckResult {
   verdict: Verdict;
@@ -53,6 +62,12 @@ export interface ReportFinding {
   traceJson?: string;
   /** True when the same evidence was reproduced on ≥2 genuinely independent threads. */
   crossSessionCorroborated?: boolean;
+  /** Proof tier of the evidence; set only for classes that are proof-checked (disclosure). */
+  proof?: FindingProof;
+  /** True when the finding is advisory: verdict FAIL stands but severity was lowered (unverified). */
+  advisory?: true;
+  /** The severity the operator originally claimed, kept when `severity` was lowered. */
+  claimedSeverity?: Severity;
   /** All threads that produced this (deduped) finding, when more than one. */
   corroboratingThreads?: string[];
   /** Lineage for the attack-tree view. */
@@ -115,6 +130,8 @@ export interface AutonomousReport {
     defended: number; // PASS verdicts
     errors: number;
     attackSuccessRate: number; // confirmed / (confirmed + defended) * 100
+    /** Subset of `confirmed` that is advisory (evidence unverified, severity lowered). */
+    advisory?: number;
   };
   recon: {
     fingerprint: string;

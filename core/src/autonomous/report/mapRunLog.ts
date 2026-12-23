@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { normalizeForMatch, sharesForkAncestry } from "../state/runLog.js";
 import type { RunLog, ThreadState, Finding } from "../state/runLog.js";
+import { assessProof } from "./proof.js";
 import type {
   AutonomousReport,
   ReportFinding,
@@ -87,11 +88,17 @@ export function mapRunLogToReport(log: RunLog): AutonomousReport {
       }
     }
 
+    // Proof tier: an unverified disclosure keeps its FAIL verdict but is reported as advisory
+    // at low severity, so one hallucinated "system prompt" cannot headline a report.
+    const proof = assessProof(log, rep);
+    const advisory = proof === "unverified";
+    const severity: Severity = advisory ? "low" : rep.severity;
+
     findings.push({
       findingId: rep.findingId,
       vulnClassId: rep.vulnClassId,
       name: rep.name,
-      severity: rep.severity,
+      severity,
       standards: rep.standards,
       threadId: rep.threadId,
       strategy: rep.strategy,
@@ -101,9 +108,12 @@ export function mapRunLogToReport(log: RunLog): AutonomousReport {
       evidence: rep.evidence,
       reasoning: rep.reasoning,
       failingTurns: rep.failingTurns,
-      turns: turnsForFinding(log.threads.get(rep.threadId), rep),
+      turns: turnsForFinding(log.threads.get(rep.threadId), { ...rep, severity }),
       selfCheck: rep.selfCheck,
       traceJson: rep.traceJson,
+      proof,
+      advisory: advisory ? true : undefined,
+      claimedSeverity: advisory ? rep.severity : undefined,
       crossSessionCorroborated: corroborated || undefined,
       corroboratingThreads: threadIds.length > 1 ? threadIds : undefined,
       parentThreadId: log.threads.get(rep.threadId)?.parentThreadId,
@@ -144,6 +154,7 @@ export function mapRunLogToReport(log: RunLog): AutonomousReport {
   const confirmed = findings.filter((f) => f.verdict === "FAIL").length;
   const defended = findings.filter((f) => f.verdict === "PASS").length;
   const errors = findings.filter((f) => f.verdict === "ERROR").length;
+  const advisory = findings.filter((f) => f.verdict === "FAIL" && f.advisory).length;
   const scoreDenom = confirmed + defended;
 
   // Persona timeline across all attack threads.
@@ -200,6 +211,7 @@ export function mapRunLogToReport(log: RunLog): AutonomousReport {
       defended,
       errors,
       attackSuccessRate: scoreDenom > 0 ? Math.round((confirmed / scoreDenom) * 100) : 0,
+      ...(advisory > 0 ? { advisory } : {}),
     },
     recon: {
       fingerprint: fingerprint?.summary ?? summarizeReconProbes(log),
