@@ -44,7 +44,7 @@ test("resolveModelIdentity accepts an LlmConfig directly", () => {
     provider: "openai-compatible",
     model: "deepseek/deepseek-v4-pro",
     apiKeyEnv: "OPFOR_API_KEY",
-    baseURL: "https://llm.keyvalue.systems/v1",
+    baseURL: "https://litellm.example.com/v1",
   };
   assert.deepStrictEqual(resolveModelIdentity(llm), {
     provider: "openai-compatible",
@@ -73,7 +73,7 @@ test("a registered identity wins over the SDK's own fields", () => {
     provider: "openai-compatible",
     model: "deepseek/deepseek-v4-pro",
     apiKeyEnv: "OPFOR_API_KEY",
-    baseURL: "https://llm.keyvalue.systems/v1",
+    baseURL: "https://litellm.example.com/v1",
   });
   assert.deepStrictEqual(resolveModelIdentity(m), {
     provider: "openai-compatible",
