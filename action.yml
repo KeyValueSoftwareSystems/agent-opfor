@@ -1,0 +1,91 @@
+name: "Opfor red-team scan"
+description: "Run an Opfor red-team scan against an AI agent or MCP server and publish the report, SARIF, and JUnit results."
+author: "Key Value Software Systems"
+branding:
+  icon: shield
+  color: red
+
+inputs:
+  config:
+    description: "Path to the Opfor run config (JSON) created with `opfor setup`."
+    required: true
+  version:
+    description: "Version of @keyvaluesystems/agent-opfor-cli to install."
+    required: false
+    default: "latest"
+  node-version:
+    description: "Node.js version used to run the CLI (20 or later)."
+    required: false
+    default: "22"
+  fail-on:
+    description: "Which findings fail the step. Passed to `opfor run --fail-on`."
+    required: false
+    default: "any"
+  report-dir:
+    description: "Directory that receives the HTML, JSON, SARIF, and JUnit reports."
+    required: false
+    default: "opfor-reports"
+  upload-sarif:
+    description: "Upload the SARIF file to GitHub code scanning. Needs `security-events: write`."
+    required: false
+    default: "false"
+  artifact-name:
+    description: "Name of the uploaded report artifact."
+    required: false
+    default: "opfor-report"
+
+outputs:
+  report-dir:
+    description: "Directory that holds the reports."
+    value: ${{ inputs.report-dir }}
+  exit-code:
+    description: "Exit code of `opfor run`: 0 clean, 1 findings, 2 incomplete, 3 usage or config error."
+    value: ${{ steps.run.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Install Opfor CLI
+      shell: bash
+      env:
+        OPFOR_VERSION: ${{ inputs.version }}
+      run: npm install --global "@keyvaluesystems/agent-opfor-cli@${OPFOR_VERSION}"
+
+    - name: Run Opfor
+      id: run
+      shell: bash
+      env:
+        OPFOR_CONFIG: ${{ inputs.config }}
+        OPFOR_FAIL_ON: ${{ inputs.fail-on }}
+        OPFOR_REPORT_DIR: ${{ inputs.report-dir }}
+      run: |
+        set +e
+        opfor run \
+          --config "$OPFOR_CONFIG" \
+          --ci \
+          --report-dir "$OPFOR_REPORT_DIR" \
+          --outputs-file "$GITHUB_OUTPUT" \
+          --fail-on "$OPFOR_FAIL_ON" \
+          --format sarif,junit
+        code=$?
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        exit "$code"
+
+    - name: Upload report artifact
+      if: ${{ always() }}
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.report-dir }}
+        if-no-files-found: ignore
+
+    - name: Upload SARIF to code scanning
+      if: ${{ always() && inputs.upload-sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+      with:
+        sarif_file: ${{ inputs.report-dir }}
+        category: opfor

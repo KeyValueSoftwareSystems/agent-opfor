@@ -13,10 +13,59 @@ jobs:
   release-please:
     name: Release Please
     runs-on: ubuntu-latest
+    outputs:
+      releases_created: ${{ steps.release.outputs.releases_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
 
     steps:
-      - uses: googleapis/release-please-action@v4
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
+        id: release
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+  # Runs only when release-please has just cut a release. Attaches a CycloneDX SBOM to the
+  # GitHub release. Publishing with npm provenance is opt-in: it runs only when the repository
+  # variable OPFOR_NPM_PUBLISH is "true" and the NPM_TOKEN secret exists.
+  publish:
+    name: Publish
+    runs-on: ubuntu-latest
+    needs: release-please
+    if: ${{ needs.release-please.outputs.releases_created == 'true' }}
+    permissions:
+      contents: write
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          registry-url: https://registry.npmjs.org
+
+      - run: npm ci
+
+      - run: npm run build
+
+      - name: Generate SBOM
+        run: npx --yes @cyclonedx/cyclonedx-npm --output-format JSON --output-file sbom.cdx.json
+
+      - name: Publish packages with provenance
+        if: ${{ vars.OPFOR_NPM_PUBLISH == 'true' }}
+        run: |
+          npm publish --provenance --access public -w @keyvaluesystems/agent-opfor-cli
+          npm publish --provenance --access public -w @keyvaluesystems/agent-opfor-mcp
+          npm publish --provenance --access public -w @keyvaluesystems/agent-opfor-sdk
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Attach SBOM to the release
+        run: gh release upload "$TAG_NAME" sbom.cdx.json --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
