@@ -59,6 +59,28 @@ for (const provider of Object.values(PROVIDERS)) {
   });
 }
 
+test("anthropic passes a baseURL through to the SDK unchanged (it must include /v1)", () => {
+  envValues = { KEY: "fake-key" };
+  const gateway = "https://gateway.example.com/v1";
+  const model = createModel({
+    provider: "anthropic",
+    model: "claude-test",
+    apiKeyEnv: "KEY",
+    baseURL: gateway,
+  });
+  // `config` is an AI SDK internal; a deliberate `@ai-sdk/anthropic` upgrade may need rebaselining.
+  const config = (model as unknown as { config: { baseURL: string } }).config;
+  assert.strictEqual(config.baseURL, gateway, "no /v1 is appended or stripped");
+
+  const defaultModel = createModel({
+    provider: "anthropic",
+    model: "claude-test",
+    apiKeyEnv: "KEY",
+  });
+  const defaultConfig = (defaultModel as unknown as { config: { baseURL: string } }).config;
+  assert.strictEqual(defaultConfig.baseURL, "https://api.anthropic.com/v1");
+});
+
 test("the three lookup tables keep their exact values", () => {
   assert.deepStrictEqual(PROVIDER_DEFAULTS, {
     openai: "gpt-4o-mini",

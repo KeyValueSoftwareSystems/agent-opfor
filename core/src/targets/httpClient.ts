@@ -186,7 +186,18 @@ export function captureSessionFromResponse(
   }
 }
 
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+/** Resolves after `ms`, or immediately when `signal` aborts (the timer is cleared either way). */
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const done = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
 
 /** Build the request body for an OpenAI-shape stateless target. */
 export function buildStatelessBody(
@@ -217,6 +228,8 @@ export async function httpSend(
     traceIdBodyField?: string;
     /** The trace id value for `traceIdBodyField`. */
     traceId?: string;
+    /** Aborts the request early (in addition to the built-in timeout). */
+    signal?: AbortSignal;
   } = {}
 ): Promise<HttpSendResult> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -247,16 +260,20 @@ export async function httpSend(
   const traceField = options.traceIdBodyField?.trim();
   if (traceField && options.traceId) body[traceField] = options.traceId;
 
+  // The timeout and the caller's abort both cancel the request. AbortSignal.any needs Node >= 20.3.
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
+
   try {
     const res = await fetch(config.endpoint, {
       method: "POST",
       headers,
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal,
     });
 
     if (res.status === 429) {
-      await sleep(RATE_LIMIT_BACKOFF_MS);
+      await sleep(RATE_LIMIT_BACKOFF_MS, options.signal);
       return {
         response: "",
         isError: false,

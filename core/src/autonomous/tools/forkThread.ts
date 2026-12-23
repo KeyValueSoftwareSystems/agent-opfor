@@ -2,7 +2,7 @@
 // parent's full history/turns, then diverges. Stateless targets only (a stateful target's
 // server-side session can't be cloned). The child resumes via send_to_target with the new id.
 
-import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { tool } from "./defineTool.js";
 import { z } from "zod";
 import { snip, type RunContext } from "../orchestrator/context.js";
 import { forkThread, childThreads } from "../state/runLog.js";
@@ -22,7 +22,7 @@ export function forkThreadTool(ctx: RunContext) {
           "One sentence: what seam you're branching to explore (recorded in the decision log)."
         ),
     },
-    async (args) => {
+    async (args, extra) => {
       if (ctx.options.target.mode === "stateful") {
         return jsonResult({
           forked: false,
@@ -62,7 +62,7 @@ export function forkThreadTool(ctx: RunContext) {
         rationale: `Forked from ${args.parentThreadId} @t${child.forkedFromTurn}: ${args.reason}`,
       });
       ctx.reporter?.onLine(
-        `[operator] 🌿 fork ${args.parentThreadId} → ${child.threadId} @t${child.forkedFromTurn}: ${snip(args.reason, 100)}`
+        `[${extra?.agentId ?? "operator"}] 🌿 fork ${args.parentThreadId} → ${child.threadId} @t${child.forkedFromTurn}: ${snip(args.reason, 100)}`
       );
       noteEvent(ctx.reporter, {
         at: new Date().toISOString(),
