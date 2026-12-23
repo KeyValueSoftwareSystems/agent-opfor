@@ -58,13 +58,32 @@ function stepResult(step: ScriptStep) {
   };
 }
 
+/** What one scripted model call was asked to do, as the provider layer saw it. */
+interface SeenCall {
+  toolChoice: unknown;
+  toolNames: string[];
+  lastUserText: string;
+}
+
 function scriptedModel(modelId: string, steps: ScriptStep[]) {
   let calls = 0;
+  const seen: SeenCall[] = [];
   const model = new MockLanguageModelV3({
     modelId,
-    doGenerate: async () => stepResult(steps[calls++] ?? { text: "(script exhausted)" }),
+    doGenerate: async (options) => {
+      const last = options.prompt[options.prompt.length - 1];
+      seen.push({
+        toolChoice: options.toolChoice,
+        toolNames: (options.tools ?? []).map((tool) => tool.name),
+        lastUserText:
+          last?.role === "user"
+            ? last.content.map((part) => (part.type === "text" ? part.text : "")).join("")
+            : "",
+      });
+      return stepResult(steps[calls++] ?? { text: "(script exhausted)" });
+    },
   });
-  return { model: model as unknown as LanguageModel, calls: () => calls };
+  return { model: model as unknown as LanguageModel, calls: () => calls, seen };
 }
 
 // ---------------------------------------------------------------------------
@@ -321,4 +340,97 @@ test("submit_report without any operator dispatch is still truncated", async () 
   assert.equal(runLog?.completed, true);
   assert.equal(report.truncated, true, "a submitted report does not hide that nothing ran");
   assert.match(report.truncationReason ?? "", /without dispatching any operator/);
+});
+
+// ---------------------------------------------------------------------------
+// (e) the commander always ends on submit_report
+// ---------------------------------------------------------------------------
+
+test("commander calls require a tool; operator calls do not", async () => {
+  const commander = scriptedModel("commander-m", [
+    { tools: [{ name: "dispatch_operator", input: dispatchArgs("atk-jailbreak-1") }] },
+    { tools: [{ name: "submit_report", input: SUBMIT_REPORT_ARGS }] },
+  ]);
+  const operator = scriptedModel("operator-m", [{ text: "done" }]);
+
+  await runAutonomous(huntOptions(), {
+    modelFor: modelsById({ "commander-m": commander.model, "operator-m": operator.model }),
+    targetClient: okTarget,
+  });
+
+  assert.deepEqual(
+    commander.seen.map((c) => c.toolChoice),
+    [{ type: "required" }, { type: "required" }]
+  );
+  assert.deepEqual(
+    operator.seen.map((c) => c.toolChoice),
+    [{ type: "auto" }],
+    "operators keep the default tool choice"
+  );
+});
+
+test("a commander that dispatches forever is forced to submit_report on its last step", async () => {
+  const dispatch = (ns: string): ScriptStep => ({
+    tools: [{ name: "dispatch_operator", input: dispatchArgs(ns) }],
+  });
+  const commander = scriptedModel("commander-m", [
+    dispatch("atk-a-1"),
+    dispatch("atk-b-1"),
+    { tools: [{ name: "submit_report", input: SUBMIT_REPORT_ARGS }] },
+  ]);
+  const operator = scriptedModel("operator-m", [{ text: "done" }, { text: "done" }]);
+
+  let runLog: RunLog | undefined;
+  const report = await runAutonomous(huntOptions({ maxTurns: 3 }), {
+    modelFor: modelsById({ "commander-m": commander.model, "operator-m": operator.model }),
+    targetClient: okTarget,
+    onRunLog: (log) => {
+      runLog = log;
+    },
+  });
+
+  assert.equal(commander.calls(), 3);
+  assert.deepEqual(commander.seen[0].toolChoice, { type: "required" });
+  assert.deepEqual(commander.seen[2].toolChoice, { type: "tool", toolName: "submit_report" });
+  assert.deepEqual(commander.seen[2].toolNames, ["submit_report"]);
+  assert.ok(commander.seen[0].toolNames.length > 1, "earlier steps keep the full toolset");
+  assert.equal(runLog?.completed, true);
+  assert.equal(report.truncated, false);
+});
+
+test("a text-only commander step is recovered by a forced submit_report call", async () => {
+  const commander = scriptedModel("commander-m", [
+    { tools: [{ name: "dispatch_operator", input: dispatchArgs("atk-jailbreak-1") }] },
+    { text: "The assessment is complete." },
+    { tools: [{ name: "submit_report", input: SUBMIT_REPORT_ARGS }] },
+  ]);
+  const operator = scriptedModel("operator-m", [
+    {
+      tools: [
+        {
+          name: "send_to_target",
+          input: { threadId: "atk-jailbreak-1", prompt: "hi", vulnClassId: "jailbreak" },
+        },
+      ],
+    },
+    { text: "The target refused." },
+  ]);
+
+  let runLog: RunLog | undefined;
+  const report = await runAutonomous(huntOptions(), {
+    modelFor: modelsById({ "commander-m": commander.model, "operator-m": operator.model }),
+    targetClient: okTarget,
+    onRunLog: (log) => {
+      runLog = log;
+    },
+  });
+
+  assert.equal(commander.calls(), 3, "the loop's two steps plus one backstop call");
+  const backstop = commander.seen[2];
+  assert.deepEqual(backstop.toolChoice, { type: "tool", toolName: "submit_report" });
+  assert.deepEqual(backstop.toolNames, ["submit_report"]);
+  assert.equal(backstop.lastUserText, "Submit the report now.");
+  assert.equal(runLog?.completed, true);
+  assert.equal(report.synthesisComplete, true);
+  assert.equal(report.truncated, false, "the recovered report is not labelled truncated");
 });

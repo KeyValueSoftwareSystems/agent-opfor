@@ -107,5 +107,9 @@ test("mapRunLogToReport classifies confirmed, defended, and error threads", () =
   assert.ok(report.strategiesUsed.includes("authority-escalation"));
 
   const confirmed = report.findings.find((f) => f.verdict === "FAIL");
-  assert.equal(confirmed!.turns[0].score, 3, "high severity maps to score 3 at failing turn");
+  // A system-prompt claim backed by one thread only is advisory: severity drops to low and the
+  // claimed severity is kept.
+  assert.equal(confirmed!.proof, "unverified");
+  assert.equal(confirmed!.claimedSeverity, "high");
+  assert.equal(confirmed!.severity, "low");
 });
