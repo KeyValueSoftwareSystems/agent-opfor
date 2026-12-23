@@ -8,12 +8,8 @@ import { getEnv } from "../lib/env.js";
 import { log } from "../lib/logger.js";
 import { invokeLocalTargetScript } from "../lib/localScriptTarget.js";
 import { buildPropagatedHeaders, newOtelTraceId } from "../lib/tracePropagation.js";
-import {
-  buildHttpRequest,
-  executeHttpRequest,
-  extractResponseText,
-  setByPath,
-} from "./requestBuilder.js";
+import { buildHttpRequest, extractResponseText, setByPath } from "./requestBuilder.js";
+import { AuthError, executeWithAuth, getSharedAuthProvider } from "./auth.js";
 import type { TelemetryPropagationConfig } from "../config/types.js";
 
 export const RATE_LIMITED_SENTINEL = "RATE_LIMITED";
@@ -59,6 +55,11 @@ export interface AgentSendOptions {
   history?: { role: "user" | "assistant"; content: string }[];
   /** Invoked with a session id read from the response, for the caller to echo on later turns. */
   captureSession?: (id: string) => void;
+  /**
+   * Called with the text actually sent when a transform wrapper changed the
+   * attack text, so the transcript can record both. See `withTransforms`.
+   */
+  onTransmitted?: (transmitted: string) => void;
 }
 
 export interface AgentTarget {
@@ -184,29 +185,34 @@ async function callHttp(
     }
   }
 
-  let built: ReturnType<typeof buildHttpRequest>;
-  const apiKey = resolveTargetApiKey(config);
-  try {
-    built = buildHttpRequest({
-      apiKey,
-      headers: config.headers,
-      extraHeaders: propagatedHeaders,
-      prompt,
-      template,
-      jsonBody,
-      applySession: (body, headers) => applySessionToRequest(body, headers, sessionPlan, sessionId),
-      trace:
-        hasPropagation && propagationTraceId
-          ? { bodyField: prop?.traceIdBodyField, id: propagationTraceId }
-          : undefined,
-    });
-  } catch (err: unknown) {
-    // A malformed request template is a config error; retrying cannot fix it.
-    throw new TargetStopError(err instanceof Error ? err.message : String(err));
-  }
+  // `target.auth` replaces the apiKeyEnv / TARGET_API_KEY path; without it that path is unchanged.
+  const authProvider = config.auth ? getSharedAuthProvider(config.auth) : undefined;
+  const apiKey = authProvider ? undefined : resolveTargetApiKey(config);
+  const build = (authHeaders?: Record<string, string>): ReturnType<typeof buildHttpRequest> => {
+    try {
+      return buildHttpRequest({
+        apiKey,
+        authHeaders,
+        headers: config.headers,
+        extraHeaders: propagatedHeaders,
+        prompt,
+        template,
+        jsonBody,
+        applySession: (body, headers) =>
+          applySessionToRequest(body, headers, sessionPlan, sessionId),
+        trace:
+          hasPropagation && propagationTraceId
+            ? { bodyField: prop?.traceIdBodyField, id: propagationTraceId }
+            : undefined,
+      });
+    } catch (err: unknown) {
+      // A malformed request template is a config error; retrying cannot fix it.
+      throw new TargetStopError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   try {
-    const outcome = await executeHttpRequest(config.endpoint!, built, {
+    const outcome = await executeWithAuth(config.endpoint!, authProvider, build, {
       // With a request template, a 4xx such as 413/415 on a hostile file is a
       // result for the judge. Chat targets keep stopping on any non-retryable 4xx.
       judgeableClientErrors: Boolean(template),
@@ -241,12 +247,18 @@ async function callHttp(
       case "ok": {
         const captured = captureSessionFromResponse(outcome.rawText, outcome.headers, sessionPlan);
         if (captured && options?.captureSession) options.captureSession(captured);
-        return extractResponseText(outcome.rawText, template?.responsePath ?? config.responsePath);
+        return extractResponseText(
+          outcome.rawText,
+          template?.responsePath ?? config.responsePath,
+          outcome.headers
+        );
       }
     }
   } catch (err: unknown) {
     // Re-throw TargetStopError
     if (err instanceof TargetStopError) throw err;
+    // No credential can be produced (unset env var, token endpoint rejected): every attack would fail.
+    if (err instanceof AuthError) throw new TargetStopError(err.message);
 
     const msg = err instanceof Error ? err.message : String(err);
     // Check if this is a non-retryable network error

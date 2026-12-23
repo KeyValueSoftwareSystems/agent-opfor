@@ -7,6 +7,8 @@ import type { LanguageModel } from "ai";
 import { generateAttacks, type ToolInfo } from "../generate/generateAttacks.js";
 import { createAgentTarget, TargetStopError } from "../targets/agentTarget.js";
 import type { AgentTarget } from "../targets/agentTarget.js";
+import { withTransforms } from "../targets/transformTarget.js";
+import { resolveEvaluatorOverrides } from "./overrides.js";
 import type { McpTarget } from "../targets/mcpTarget.js";
 import type { EvaluatorSpec } from "../evaluators/parseEvaluator.js";
 import { runAgentAttack } from "./runAgentLoop.js";
@@ -19,6 +21,7 @@ import { isStopError, getStopReason } from "../lib/llmRetry.js";
 import type { TokenTracker } from "./tokenTracker.js";
 import { estimateRunCost } from "../pricing/estimateCost.js";
 import { log } from "../lib/logger.js";
+import type { OracleRuntime } from "../oracle/oracleRuntime.js";
 import type {
   RunConfig,
   AttackSpec,
@@ -47,6 +50,8 @@ export interface EvaluatorLoopContext {
   signal?: AbortSignal;
   /** Token usage accumulator. Per-evaluator children are auto-created in the loop. */
   tokenTracker?: TokenTracker;
+  /** Ground-truth oracle runtime (opt-in). Absent means no oracle checks. */
+  oracle?: OracleRuntime;
 }
 
 /**
@@ -101,7 +106,12 @@ export async function runEvaluatorAttacks(
       log.info(`\n▶ ${evaluator.name} (${evaluator.id})`);
     }
 
-    const { turnMode, effectiveTurns } = TurnPlan.from(config);
+    const plan = TurnPlan.from(config);
+    const settings = resolveEvaluatorOverrides(config, evaluator.id);
+    // A per-evaluator `turns` override wins over the global turn plan, including turnMode "single".
+    const turnsOverridden = config.overrides?.[evaluator.id]?.turns !== undefined;
+    const effectiveTurns = turnsOverridden ? settings.turns : plan.effectiveTurns;
+    const turnMode = turnsOverridden ? (settings.turns > 1 ? "multi" : "single") : plan.turnMode;
     const evalTracker = tokenTracker?.child();
 
     let attacks: AttackSpec[];
@@ -109,7 +119,7 @@ export async function runEvaluatorAttacks(
       attacks = await generateAttacks({
         evaluator,
         target: config.target,
-        effort: config.effort,
+        effort: settings.effort,
         model: attackModel,
         turns: effectiveTurns,
         turnMode,
@@ -150,7 +160,7 @@ export async function runEvaluatorAttacks(
       }
     }
 
-    log.info(`  ${attacks.length} attack(s) generated [effort: ${config.effort}]`);
+    log.info(`  ${attacks.length} attack(s) generated [effort: ${settings.effort}]`);
 
     const attackResults: AttackResult[] = [];
     const evaluatorMeta = {
@@ -193,11 +203,17 @@ export async function runEvaluatorAttacks(
                 judgeModel,
                 attack.id,
                 evaluator.patterns,
-                ctx.agentTarget ?? createAgentTarget(config.target as AgentTargetConfig),
+                withTransforms(
+                  ctx.oracle?.attackTarget() ??
+                    ctx.agentTarget ??
+                    createAgentTarget(config.target as AgentTargetConfig),
+                  settings.transforms
+                ),
                 {
                   targetConfig: config.target,
                   telemetry: config.telemetry,
                   tokenTracker: evalTracker,
+                  oracle: ctx.oracle?.forAttack(),
                 },
                 signal
               );

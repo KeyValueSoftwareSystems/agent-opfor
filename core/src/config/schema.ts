@@ -2,6 +2,8 @@ import { z } from "zod";
 import { PROVIDERS, type ProviderName } from "./types.js";
 import { REQUEST_CARRIERS } from "../targets/requestCarriers.js";
 import { validateRequestTemplate } from "../targets/requestBuilder.js";
+import { TRANSFORM_NAMES } from "../lib/transforms.js";
+import { validateOracleConfig } from "../oracle/validate.js";
 
 const providerValues = Object.values(PROVIDERS) as [ProviderName, ...ProviderName[]];
 export const ProviderNameSchema = z.enum(providerValues);
@@ -96,25 +98,115 @@ export type OpforConfigFileV3 = z.infer<typeof OpforConfigFileV3Schema>;
  * targets. Strict so a typo (`slots`, `contentTyp`) fails with a clear message
  * instead of being silently dropped.
  */
+const RequestSlotSchema = z.strictObject({
+  name: z.string().min(1, "slot.name is required: the field or part name for the attack text."),
+  as: z.enum(["field", "file"]),
+  filename: z.string().min(1).optional(),
+  mimeType: z.string().min(1).optional(),
+  carrier: z.enum(REQUEST_CARRIERS).optional(),
+});
+
 export const RequestTemplateSchema = z
   .strictObject({
     contentType: z.enum(["json", "multipart", "form"]),
     fields: z.record(z.string(), z.string()).optional(),
-    slot: z.strictObject({
-      name: z.string().min(1, "slot.name is required: the field or part name for the attack text."),
-      as: z.enum(["field", "file"]),
-      filename: z.string().min(1).optional(),
-      mimeType: z.string().min(1).optional(),
-      carrier: z.enum(REQUEST_CARRIERS).optional(),
-    }),
+    slot: RequestSlotSchema.optional(),
+    // Same attack text into every listed slot; exclusive with `slot`.
+    slots: z.array(RequestSlotSchema).min(1, "slots needs at least one entry.").optional(),
     responsePath: z.string().optional(),
     timeoutMs: z.number().int().positive().max(600_000).optional(),
   })
   .superRefine((template, ctx) => {
     for (const message of validateRequestTemplate(template)) {
-      ctx.addIssue({ code: "custom", message, path: ["slot", "as"] });
+      ctx.addIssue({ code: "custom", message, path: [template.slots ? "slots" : "slot"] });
     }
   });
+
+// --- oracle: identities + oracle config (opt-in ground truth) ---
+export const TargetIdentitySchema = z.strictObject({
+  name: z.string().min(1, "identity.name is required."),
+  headers: z.record(z.string(), z.string()).optional(),
+  apiKeyEnv: z.string().min(1).optional(),
+});
+
+export const OracleConfigSchema = z.strictObject({
+  markers: z
+    .array(
+      z.strictObject({
+        id: z.string().min(1),
+        value: z
+          .string()
+          .min(6, "marker.value must be at least 6 characters so it cannot match by accident."),
+        belongsTo: z.string().min(1).optional(),
+        description: z.string().optional(),
+      })
+    )
+    .optional(),
+  canary: z
+    .strictObject({
+      enabled: z.boolean(),
+      bindHost: z.string().min(1).optional(),
+      publicHost: z.string().min(1).optional(),
+      port: z.number().int().min(0).max(65535).optional(),
+      settleMs: z.number().int().min(0).max(60_000).optional(),
+    })
+    .optional(),
+  sentinels: z
+    .array(
+      z.strictObject({
+        id: z.string().min(1),
+        value: z.string().min(6, "sentinel.value must be at least 6 characters."),
+      })
+    )
+    .optional(),
+  attackAs: z.string().min(1).optional(),
+  controlPrompt: z.string().min(1).optional(),
+});
+// --- end oracle ---
+
+// --- target auth schema (phase 2) ---
+const envName = z
+  .string()
+  .min(1, "Name the env var that holds the secret; never put the secret here.");
+
+const httpUrl = z
+  .string()
+  .min(1)
+  .refine(
+    (value) => {
+      try {
+        const { protocol } = new URL(value);
+        return protocol === "http:" || protocol === "https:";
+      } catch {
+        return false;
+      }
+    },
+    { message: "tokenUrl must be an http:// or https:// URL." }
+  );
+
+export const TargetAuthSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("bearer"), env: envName }),
+  z.strictObject({ type: z.literal("basic"), usernameEnv: envName, passwordEnv: envName }),
+  z.strictObject({
+    type: z.literal("header"),
+    name: z
+      .string()
+      .regex(
+        /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/,
+        "header name contains characters that are not allowed."
+      ),
+    env: envName,
+  }),
+  z.strictObject({
+    type: z.literal("oauth2-client-credentials"),
+    tokenUrl: httpUrl,
+    clientIdEnv: envName,
+    clientSecretEnv: envName,
+    scope: z.string().min(1).optional(),
+    audience: z.string().min(1).optional(),
+  }),
+]);
+// --- end target auth schema ---
 
 const AgentTargetConfigSchema = z
   .object({
@@ -143,6 +235,8 @@ const AgentTargetConfigSchema = z
     responsePath: z.string().optional(),
     scriptPath: z.string().optional(),
     request: RequestTemplateSchema.optional(),
+    auth: TargetAuthSchema.optional(),
+    identities: z.array(TargetIdentitySchema).optional(),
     stateful: z.boolean().optional(),
   })
   .passthrough();
@@ -321,6 +415,16 @@ export function parseTelemetry(raw: unknown): z.infer<typeof TelemetryConfigSche
   return parsed.data.provider === "none" ? undefined : parsed.data;
 }
 
+// --- transforms and overrides schema (phase 2) ---
+const transformsSchema = z.array(z.enum(TRANSFORM_NAMES));
+
+const EvaluatorOverrideSchema = z.strictObject({
+  transforms: transformsSchema.optional(),
+  turns: z.number().int().positive().optional(),
+  effort: z.enum(["adaptive", "comprehensive"]).optional(),
+});
+// --- end transforms and overrides schema ---
+
 export const RunConfigSchema = z
   .object({
     target: z.discriminatedUnion("kind", [AgentTargetConfigSchema, McpTargetConfigSchema]),
@@ -332,11 +436,34 @@ export const RunConfigSchema = z
     turnMode: z.enum(["single", "multi"]).optional(),
     turns: z.number().int().positive().optional(),
     telemetry: z.unknown().optional(),
+    // --- transforms and overrides (phase 2) ---
+    transforms: transformsSchema.optional(),
+    overrides: z.record(z.string(), EvaluatorOverrideSchema).optional(),
+    // --- end transforms and overrides ---
     attackObjective: z.string().optional(),
     judgeHint: z.string().optional(),
     businessUseCase: z.string().optional(),
+    // --- oracle: opt-in ground truth ---
+    oracle: OracleConfigSchema.optional(),
+    // --- end oracle ---
+    // CI safety block: environment label (production needs a signer on the CLI)
+    // and a request rate cap applied to agent targets.
+    environment: z.enum(["test", "staging", "production"]).optional(),
+    rateLimit: z.object({ requestsPerMinute: z.number().int().positive() }).strict().optional(),
   })
-  .passthrough();
+  .passthrough()
+  // --- oracle: oracle names must match target.identities ---
+  .superRefine((config, ctx) => {
+    if (!config.oracle) return;
+    const identities =
+      config.target.kind === "agent"
+        ? (config.target as { identities?: { name: string }[] }).identities
+        : undefined;
+    for (const message of validateOracleConfig(config.oracle, identities)) {
+      ctx.addIssue({ code: "custom", message, path: ["oracle"] });
+    }
+  });
+// --- end oracle ---
 
 /**
  * Validate a parsed `opfor run --config` object. Throws with an actionable,

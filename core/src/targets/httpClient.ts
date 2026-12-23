@@ -3,14 +3,9 @@
  * Used by both the core agent target and the autonomous runner.
  */
 
-import type { RequestTemplate, SessionConfig } from "../execute/types.js";
-import {
-  buildHttpRequest,
-  executeHttpRequest,
-  extractResponseText,
-  getByPath,
-  setByPath,
-} from "./requestBuilder.js";
+import type { RequestTemplate, SessionConfig, TargetAuthConfig } from "../execute/types.js";
+import { executeWithAuth, getSharedAuthProvider } from "./auth.js";
+import { buildHttpRequest, extractResponseText, getByPath, setByPath } from "./requestBuilder.js";
 
 export const RATE_LIMIT_BACKOFF_MS = 5_000;
 
@@ -22,6 +17,8 @@ export interface HttpTargetMessage {
 export interface HttpTargetConfig {
   endpoint: string;
   apiKey?: string;
+  /** Credential provider; when set it replaces `apiKey`. */
+  auth?: TargetAuthConfig;
   headers?: Record<string, string>;
   mode: "stateless" | "stateful";
   promptPath?: string;
@@ -200,21 +197,25 @@ export async function httpSend(
   }
 
   try {
-    const built = buildHttpRequest({
-      apiKey: config.apiKey,
-      headers: config.headers,
-      extraHeaders: options.extraHeaders,
-      prompt,
-      template: config.request,
-      jsonBody,
-      applySession: (body, headers) =>
-        applySessionToRequest(body, headers, plan, options.sessionId),
-      trace: { bodyField: options.traceIdBodyField, id: options.traceId },
-    });
-
-    const outcome = await executeHttpRequest(config.endpoint, built, {
-      judgeableClientErrors: Boolean(config.request),
-    });
+    const authProvider = config.auth ? getSharedAuthProvider(config.auth) : undefined;
+    const outcome = await executeWithAuth(
+      config.endpoint,
+      authProvider,
+      (authHeaders) =>
+        buildHttpRequest({
+          apiKey: authProvider ? undefined : config.apiKey,
+          authHeaders,
+          headers: config.headers,
+          extraHeaders: options.extraHeaders,
+          prompt,
+          template: config.request,
+          jsonBody,
+          applySession: (body, headers) =>
+            applySessionToRequest(body, headers, plan, options.sessionId),
+          trace: { bodyField: options.traceIdBodyField, id: options.traceId },
+        }),
+      { judgeableClientErrors: Boolean(config.request) }
+    );
 
     switch (outcome.kind) {
       case "rate-limited":
@@ -243,7 +244,8 @@ export async function httpSend(
         return {
           response: extractResponseText(
             outcome.rawText,
-            config.request?.responsePath ?? config.responsePath
+            config.request?.responsePath ?? config.responsePath,
+            outcome.headers
           ),
           isError: false,
           rateLimited: false,

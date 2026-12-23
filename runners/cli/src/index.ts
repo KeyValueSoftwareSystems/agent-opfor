@@ -4,6 +4,7 @@ import { Command, CommanderError } from "commander";
 import { registerSetupCommand } from "./commands/setup.js";
 import { registerRunCommand } from "./commands/run.js";
 import { registerHuntCommand } from "./commands/hunt.js";
+import { registerVerifyEvidenceCommand } from "./commands/verifyEvidence.js";
 import { exitCodeForError } from "./lib/exitCodes.js";
 
 loadDotenv();
@@ -29,6 +30,7 @@ program.exitOverride();
 registerSetupCommand(program);
 registerRunCommand(program);
 registerHuntCommand(program);
+registerVerifyEvidenceCommand(program);
 
 main().catch((err: unknown) => {
   const code = exitCodeForError(err);

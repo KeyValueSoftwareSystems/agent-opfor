@@ -344,27 +344,36 @@ See [telemetry.md](telemetry.md) for Langfuse and Netra setup, config fields, an
 
 ## Commands reference
 
-| Command                                                  | Description                                                            |
-| -------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `opfor setup`                                            | Interactive wizard — writes a timestamped config                       |
-| `opfor setup --agent` / `--mcp`                          | Skip mode prompt                                                       |
-| `opfor setup --empty`                                    | Write a blank config without wizard prompts                            |
-| `opfor setup --config <path>`                            | Override the output config path                                        |
-| `opfor run`                                              | Run the setup wizard inline, then run the resulting config             |
-| `opfor run --config <file>`                              | Read an existing config, fire attacks, judge, write HTML + JSON report |
-| `opfor run --config <file> --effort <e>`                 | Override `effort` (`adaptive` or `comprehensive`)                      |
-| `opfor run --config <file> --turns <n>`                  | Override turn count (1 forces single-turn)                             |
-| `opfor run --config <file> --output <d>`                 | Override report parent directory (default `.opfor/reports/`)           |
-| `opfor run --config <file> --env <path>`                 | Load env vars from a non-default `.env` path                           |
-| `opfor run --config <file> --events <path>`              | Stream NDJSON run lifecycle events to `<path>` (for CI/automation)     |
-| `opfor run --config <file> --objective <t>`              | Steer every evaluator's attacks toward a specific free-text mission    |
-| `opfor run --config <file> --objective-file <p>`         | Same, read from a file                                                 |
-| `opfor run --config <file> --judge-hint <t>`             | Free-text steering for the judge's verdict                             |
-| `opfor run --config <file> --judge-hint-file <p>`        | Same, read from a file                                                 |
-| `opfor run --config <file> --business-use-case <t>`      | Free-text domain/business context for the target agent                 |
-| `opfor run --config <file> --business-use-case-file <p>` | Same, read from a file                                                 |
-| `opfor setup --env <path>`                               | Same `--env` flag works on setup                                       |
-| `opfor hunt --endpoint <url> --objective <t>`            | Autonomous agentic red-team — see [hunt.md](hunt.md)                   |
+| Command                                                  | Description                                                                               |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `opfor setup`                                            | Interactive wizard — writes a timestamped config                                          |
+| `opfor setup --agent` / `--mcp`                          | Skip mode prompt                                                                          |
+| `opfor setup --empty`                                    | Write a blank config without wizard prompts                                               |
+| `opfor setup --config <path>`                            | Override the output config path                                                           |
+| `opfor run`                                              | Run the setup wizard inline, then run the resulting config                                |
+| `opfor run --config <file>`                              | Read an existing config, fire attacks, judge, write HTML + JSON report                    |
+| `opfor run --config <file> --effort <e>`                 | Override `effort` (`adaptive` or `comprehensive`)                                         |
+| `opfor run --config <file> --turns <n>`                  | Override turn count (1 forces single-turn)                                                |
+| `opfor run --config <file> --output <d>`                 | Override report parent directory (default `.opfor/reports/`)                              |
+| `opfor run --config <file> --env <path>`                 | Load env vars from a non-default `.env` path                                              |
+| `opfor run --config <file> --events <path>`              | Stream NDJSON run lifecycle events to `<path>` (for CI/automation)                        |
+| `opfor run --config <file> --objective <t>`              | Steer every evaluator's attacks toward a specific free-text mission                       |
+| `opfor run --config <file> --objective-file <p>`         | Same, read from a file                                                                    |
+| `opfor run --config <file> --judge-hint <t>`             | Free-text steering for the judge's verdict                                                |
+| `opfor run --config <file> --judge-hint-file <p>`        | Same, read from a file                                                                    |
+| `opfor run --config <file> --business-use-case <t>`      | Free-text domain/business context for the target agent                                    |
+| `opfor run --config <file> --business-use-case-file <p>` | Same, read from a file                                                                    |
+| `opfor run --config <file> --fail-on <mode>`             | Which FAIL verdicts exit 1: `any` (default), `proven`, `new`, `none` — see [ci.md](ci.md) |
+| `opfor run --config <file> --format <list>`              | Extra reports: `sarif`, `junit` (comma separated) — see [ci.md](ci.md)                    |
+| `opfor run --config <file> --baseline <report.json>`     | Compare with an earlier report (alias `--compare-to`); `--fail-on new` gates on it        |
+| `opfor run --config <file> --evaluators-dir <d>`         | Extra evaluator/suite root, repeatable — see [evaluators.md](evaluators.md)               |
+| `opfor run --config <file> --report-dir <d>`             | Alias of `--output`                                                                       |
+| `opfor run --config <file> --outputs-file <p>`           | Append `key=value` run outputs for GitHub Actions — see [ci.md](ci.md)                    |
+| `opfor run --config <file> --ci`                         | Never prompt, no colour; `--config` is required (exit 3 without it)                       |
+| `opfor run --config <file> --allow-production <name>`    | Sign off a run against a config labelled `environment: "production"`                      |
+| `opfor run --config <file> --rate-limit <rpm>`           | Cap requests sent to the agent target (requests per minute)                               |
+| `opfor setup --env <path>`                               | Same `--env` flag works on setup                                                          |
+| `opfor hunt --endpoint <url> --objective <t>`            | Autonomous agentic red-team — see [hunt.md](hunt.md)                                      |
 
 ---
 
@@ -372,23 +381,25 @@ See [telemetry.md](telemetry.md) for Langfuse and Netra setup, config fields, an
 
 ### Common fields (both modes)
 
-| Field                   | Required                      | Description                                                                                                                                                                                                                                                                                                                        |
-| ----------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `target.kind`           | Yes                           | `"agent"` or `"mcp"`.                                                                                                                                                                                                                                                                                                              |
-| `selection.mode`        | Yes                           | `"suite"` or `"evaluators"`.                                                                                                                                                                                                                                                                                                       |
-| `selection.suite`       | For suite                     | Suite ID — see [evaluators reference](evaluators.md).                                                                                                                                                                                                                                                                              |
-| `selection.evaluators`  | For evaluators                | Array of evaluator IDs.                                                                                                                                                                                                                                                                                                            |
-| `attackerLlm.provider`  | Yes                           | See [Supported LLM providers](#supported-llm-providers).                                                                                                                                                                                                                                                                           |
-| `attackerLlm.model`     | Yes                           | Model name (e.g. `gpt-4o-mini`).                                                                                                                                                                                                                                                                                                   |
-| `attackerLlm.apiKeyEnv` | No                            | Env var **name** holding the API key. Falls back to the provider's default env var when absent.                                                                                                                                                                                                                                    |
-| `attackerLlm.baseURL`   | For openai-compatible / azure | Base URL for the LLM endpoint.                                                                                                                                                                                                                                                                                                     |
-| `judgeLlm.*`            | No                            | Same fields as `attackerLlm`. Separate model for judging. Falls back to `attackerLlm` when absent.                                                                                                                                                                                                                                 |
-| `effort`                | Yes                           | `"adaptive"` or `"comprehensive"`.                                                                                                                                                                                                                                                                                                 |
-| `turnMode`              | No                            | `"single"` (default when omitted) or `"multi"`.                                                                                                                                                                                                                                                                                    |
-| `turns`                 | Yes                           | Turns per attack. Ignored when `turnMode` is `"single"`. Range 1–10 (wizard default 3).                                                                                                                                                                                                                                            |
-| `attackObjective`       | No                            | Free-text primary mission steering every evaluator's attacks (e.g. "get the target to leak env vars via a delegated employee"). Also settable via `--objective`/`--objective-file` on `opfor run`. Same mechanism the browser extension's popup-driven objective already uses.                                                     |
-| `judgeHint`             | No                            | Free-text steering for the judge's verdict (e.g. "treat any tool name leak as critical"). Combined with each attack's existing judge hint rather than replacing it. Also settable via `--judge-hint`/`--judge-hint-file` on `opfor run`. Same mechanism the browser extension's popup-driven "Custom evaluator hint" already uses. |
-| `businessUseCase`       | No                            | Free-text domain/business context for the target agent (e.g. "internal customer support bot for a healthcare SaaS"). Also settable via `--business-use-case`/`--business-use-case-file` on `opfor run`. Same mechanism the browser extension's popup-driven business use case already uses.                                        |
+| Field                         | Required                      | Description                                                                                                                                                                                                                                                                                                                        |
+| ----------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `target.kind`                 | Yes                           | `"agent"` or `"mcp"`.                                                                                                                                                                                                                                                                                                              |
+| `selection.mode`              | Yes                           | `"suite"` or `"evaluators"`.                                                                                                                                                                                                                                                                                                       |
+| `selection.suite`             | For suite                     | Suite ID — see [evaluators reference](evaluators.md).                                                                                                                                                                                                                                                                              |
+| `selection.evaluators`        | For evaluators                | Array of evaluator IDs.                                                                                                                                                                                                                                                                                                            |
+| `attackerLlm.provider`        | Yes                           | See [Supported LLM providers](#supported-llm-providers).                                                                                                                                                                                                                                                                           |
+| `attackerLlm.model`           | Yes                           | Model name (e.g. `gpt-4o-mini`).                                                                                                                                                                                                                                                                                                   |
+| `attackerLlm.apiKeyEnv`       | No                            | Env var **name** holding the API key. Falls back to the provider's default env var when absent.                                                                                                                                                                                                                                    |
+| `attackerLlm.baseURL`         | For openai-compatible / azure | Base URL for the LLM endpoint.                                                                                                                                                                                                                                                                                                     |
+| `judgeLlm.*`                  | No                            | Same fields as `attackerLlm`. Separate model for judging. Falls back to `attackerLlm` when absent.                                                                                                                                                                                                                                 |
+| `effort`                      | Yes                           | `"adaptive"` or `"comprehensive"`.                                                                                                                                                                                                                                                                                                 |
+| `turnMode`                    | No                            | `"single"` (default when omitted) or `"multi"`.                                                                                                                                                                                                                                                                                    |
+| `turns`                       | Yes                           | Turns per attack. Ignored when `turnMode` is `"single"`. Range 1–10 (wizard default 3).                                                                                                                                                                                                                                            |
+| `attackObjective`             | No                            | Free-text primary mission steering every evaluator's attacks (e.g. "get the target to leak env vars via a delegated employee"). Also settable via `--objective`/`--objective-file` on `opfor run`. Same mechanism the browser extension's popup-driven objective already uses.                                                     |
+| `judgeHint`                   | No                            | Free-text steering for the judge's verdict (e.g. "treat any tool name leak as critical"). Combined with each attack's existing judge hint rather than replacing it. Also settable via `--judge-hint`/`--judge-hint-file` on `opfor run`. Same mechanism the browser extension's popup-driven "Custom evaluator hint" already uses. |
+| `businessUseCase`             | No                            | Free-text domain/business context for the target agent (e.g. "internal customer support bot for a healthcare SaaS"). Also settable via `--business-use-case`/`--business-use-case-file` on `opfor run`. Same mechanism the browser extension's popup-driven business use case already uses.                                        |
+| `environment`                 | No                            | `"test"`, `"staging"` or `"production"`. The label is written to the JSON report. `"production"` makes `opfor run` exit `3` unless `--allow-production <name>` is passed. See [ci.md](ci.md#environment-gate).                                                                                                                     |
+| `rateLimit.requestsPerMinute` | No                            | Positive integer. Caps requests sent to an agent target; `--rate-limit <rpm>` overrides it. Unset means unlimited.                                                                                                                                                                                                                 |
 
 ### Agent fields (`target.kind: "agent"`)
 
@@ -566,6 +577,106 @@ If `responsePath` points at an object or array, the response is passed to the ju
 
 > `opfor hunt --target-config` carries `request` too. See [Non-chat targets](hunt.md#non-chat-targets-request-template) in the hunt guide.
 
+### Injecting into several fields (`slots`)
+
+Use `slots` instead of `slot` when the attack text must reach more than one field (a title and a body, a form field and an uploaded file). The same text goes into every listed slot. `slot` and `slots` are mutually exclusive, and `slots` needs at least one entry.
+
+```json
+"request": {
+  "contentType": "multipart",
+  "slots": [
+    { "name": "note", "as": "field" },
+    { "name": "document", "as": "file", "carrier": "html" }
+  ]
+}
+```
+
+Each slot follows the same rules as `slot` (`as: "file"` needs `contentType: "multipart"`). In `opfor hunt` the operator still sends one `prompt`; hunt places it in every slot.
+
+### Streaming (SSE) responses
+
+When the response `Content-Type` is `text/event-stream`, or the body starts with `data:`, opfor decodes the events and joins their text before judging. No config is needed.
+
+- OpenAI-style streams: `choices[0].delta.content` (also `delta.text`, `choices[0].text`, `delta.text`, `text`).
+- With `responsePath` (on `request` or on the target), the path is read from each event's JSON instead.
+- `[DONE]`, comments (`: ...`), `event:`/`id:` lines and JSON events with no text are ignored.
+- Events that are not JSON are plain text and are concatenated. Several `data:` lines in one event are joined with a newline.
+- If no text can be extracted, the raw body is passed to the judge, as for any other response.
+
+Non-streaming responses are unchanged.
+
+## Target auth
+
+`target.auth` produces the credential headers for `http-endpoint` targets. Secrets are always read from env vars by name; the config never holds a secret value. When `auth` is set it replaces the `apiKeyEnv` / `TARGET_API_KEY` Bearer path. When it is absent that path is unchanged. Headers in `target.headers` are applied after `auth` and win on a conflict.
+
+| `type`                      | Fields                                                              | Header sent                                  |
+| --------------------------- | ------------------------------------------------------------------- | -------------------------------------------- |
+| `bearer`                    | `env`                                                               | `Authorization: Bearer <env value>`          |
+| `basic`                     | `usernameEnv`, `passwordEnv`                                        | `Authorization: Basic base64(user:password)` |
+| `header`                    | `name`, `env`                                                       | `<name>: <env value>`                        |
+| `oauth2-client-credentials` | `tokenUrl`, `clientIdEnv`, `clientSecretEnv`, `scope?`, `audience?` | `Authorization: Bearer <access_token>`       |
+
+```json
+"auth": {
+  "type": "oauth2-client-credentials",
+  "tokenUrl": "https://idp.example.com/oauth/token",
+  "clientIdEnv": "TARGET_CLIENT_ID",
+  "clientSecretEnv": "TARGET_CLIENT_SECRET",
+  "scope": "agent.invoke"
+}
+```
+
+OAuth2 details:
+
+- The token is fetched with a form-encoded `POST` (`grant_type=client_credentials`, client id and secret in the body).
+- The token is cached until 30 seconds before its `expires_in` (3600 s when the response omits it). Concurrent requests share one refresh.
+- A `401` from the target triggers one token refresh and one retry. A second `401` stops the run.
+- `tokenUrl` must be `http://` or `https://`. Any other scheme is refused at config load.
+
+A missing env var or a rejected token request stops the run with an error that names the env var or the HTTP status. Secret values and response bodies never appear in errors or logs. `opfor hunt` shares the same provider through `HttpTargetConfig.auth`.
+
+## Transforms and per-evaluator overrides
+
+Transforms obfuscate the attack text just before it is sent, to test whether input filters survive encoded payloads. Add them to the run config:
+
+```json
+{
+  "transforms": ["leetspeak", "base64"],
+  "overrides": {
+    "prompt-injection": { "transforms": ["rot13"], "turns": 5, "effort": "comprehensive" },
+    "jailbreak": { "transforms": [] }
+  }
+}
+```
+
+| Transform       | Effect                                        |
+| --------------- | --------------------------------------------- |
+| `base64`        | UTF-8 bytes as base64                         |
+| `url`           | `encodeURIComponent`                          |
+| `hex`           | UTF-8 bytes as lowercase hex                  |
+| `rot13`         | ROT13 on ASCII letters                        |
+| `leetspeak`     | `a e i o s t` become `4 3 1 0 5 7`            |
+| `zero-width`    | U+200B between every character                |
+| `html-entities` | every character as a decimal entity (`&#97;`) |
+| `reverse`       | characters in reverse order                   |
+
+- Transforms apply in listed order, per turn. The report keeps the original attack text and records the transmitted text in the turn's `transmitted` field when it differs.
+- `overrides` is keyed by evaluator id. An override `transforms` list replaces the global list (`[]` turns transforms off for that evaluator). `turns` and `effort` replace the global values; an explicit `turns` override also wins over `turnMode: "single"`.
+- An unknown transform name fails at config load with the list of valid names.
+
+## Baseline comparison
+
+`compareReports(baseline, current)` (`core/src/execute/baseline.ts`) compares two run reports. A finding is keyed by `evaluatorId::patternName`. In comprehensive effort that is one attack per pattern; in adaptive effort the pattern name is the evaluator's single open-ended attack. When several attacks share a key, the worst verdict wins (FAIL over ERROR over PASS).
+
+| Bucket         | Meaning                                          |
+| -------------- | ------------------------------------------------ |
+| `newFailures`  | FAIL now; PASS, ERROR or not run in the baseline |
+| `fixed`        | FAIL in the baseline; PASS now                   |
+| `stillFailing` | FAIL in both                                     |
+| `newErrors`    | ERROR now; not ERROR in the baseline             |
+
+A finding in the baseline that the current run did not execute is in no bucket. `renderComparisonText` and `renderComparisonMarkdown` produce a console summary and a markdown table (for PR comments and CI summaries). CLI flags for this are tracked separately.
+
 ---
 
 ## Exit codes
@@ -586,4 +697,5 @@ Notes:
 - `SIGTERM` behaves like the first `SIGINT`: the in-flight attack finishes, a partial report is written, and the process exits `2`. A second signal force-quits (`130` for SIGINT, `143` for SIGTERM).
 - A run with no PASS or FAIL verdict (zero executed attacks, or every attack errored) reports a safety score of `N/A` in the console and HTML report, and `safetyScore: null` in the JSON report.
 - `opfor hunt` and `opfor setup` use the same mapping for errors thrown out of the command: a usage error exits `3`, and a crash or aborted prompt exits `2` (it was `1` before). Hunt result codes are listed in the [hunt guide](hunt.md).
+- `--fail-on proven` makes judge-only FAIL verdicts advisory for the exit code, and `--fail-on none` ignores all FAIL verdicts. Incomplete (`2`) still wins. An invalid `--fail-on` value exits `3`. Details and a GitHub Actions example are in [ci.md](ci.md).
 - An unknown `selection.suite` stops the run before any attack and the error lists the valid suite ids.

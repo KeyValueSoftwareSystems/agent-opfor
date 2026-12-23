@@ -5,13 +5,19 @@ import type { HuntOptions } from "../lib/types.js";
 import type { TelemetryCapabilities, TraceRoundTrip } from "../lib/telemetry.js";
 import { ADVERSARIAL_TARGET_DEFENSE, sandboxingNote } from "./defenses.js";
 import { toolId, TOOL_NAMES } from "../tools/server.js";
+import { resolveSlots } from "../../targets/requestBuilder.js";
 
 function describeSlot(request: NonNullable<HuntOptions["target"]["request"]>): string {
-  const { slot, contentType } = request;
-  if (slot.as === "file") {
-    return `the content of an uploaded file (multipart part "${slot.name}", carrier format ${slot.carrier ?? "txt"})`;
-  }
-  return `the "${slot.name}" ${contentType === "json" ? "JSON value" : "form field"}`;
+  const { contentType } = request;
+  const described = resolveSlots(request).map((slot) =>
+    slot.as === "file"
+      ? `the content of an uploaded file (multipart part "${slot.name}", carrier format ${slot.carrier ?? "txt"})`
+      : `the "${slot.name}" ${contentType === "json" ? "JSON value" : "form field"}`
+  );
+  // With several slots the same prompt is placed in each of them.
+  return described.length > 1
+    ? `each of: ${described.join("; ")}`
+    : (described[0] ?? "the request");
 }
 
 export function buildOperatorPrompt(

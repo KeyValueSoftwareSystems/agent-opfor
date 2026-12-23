@@ -160,6 +160,12 @@ The attack text goes into one place, the **slot**. Everything else in the reques
 | `responsePath`                                   | Dot path to the reply text in the JSON response, e.g. `data.reply`. Omit to use the body.                                                                                                       |
 | `timeoutMs`                                      | Per-request timeout. Default 60000.                                                                                                                                                             |
 
+**Several fields (`slots`).** To put the attack text into more than one field or file, use `"slots": [ {slot}, {slot} ]` instead of `slot`. The same text goes into every listed slot. `slot` and `slots` cannot be set together.
+
+**Streaming replies.** A response with `Content-Type: text/event-stream` (or a body starting with `data:`) is decoded automatically: the text of each event (`choices[0].delta.content`, `delta.text`, or `responsePath` applied to each event's JSON) is joined. `[DONE]` and comment lines are ignored. No config is needed.
+
+**Auth (`target.auth`).** Besides `apiKeyEnv`, a target can set `auth`: `{ "type": "bearer", "env": "X" }`, `{ "type": "basic", "usernameEnv": "U", "passwordEnv": "P" }`, `{ "type": "header", "name": "X-Api-Key", "env": "X" }` or `{ "type": "oauth2-client-credentials", "tokenUrl": "https://...", "clientIdEnv": "ID", "clientSecretEnv": "SECRET", "scope": "..." }`. Values are env var names, never secrets. See the [CLI reference](../../../../docs/cli.md#target-auth).
+
 **Dot paths (`contentType: "json"` only).** Both `slot.name` and the keys of `fields` accept dot paths (`ticket.body`) and build nested objects. Numeric segments build objects, not arrays (`items.0.text` gives `{"items":{"0":{"text":...}}}`). For `multipart` and `form`, keys are literal: a dot is part of the field name.
 
 ### Example 1: multipart file upload (HTML document)
