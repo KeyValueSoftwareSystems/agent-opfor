@@ -117,7 +117,7 @@ The **brain** is the LLM driving the agents — separate from the target under a
 | `--operator-model <id>`   | `sonnet`         |                                                                                   |
 | `--scout-model <id>`      | `haiku`          |                                                                                   |
 
-The aliases `haiku` / `sonnet` / `opus` are Anthropic-only — on any other provider, pass a full model id:
+The aliases `haiku` / `sonnet` / `opus` are Anthropic-only — on any other provider, pass a full model id. The defaults are aliases, so a non-Anthropic `--brain-provider` needs all three `--*-model` flags (plus `--verifier-model` with `--verify`); hunt exits at startup with an error naming the flags if an alias is left in place:
 
 ```bash
 opfor hunt --endpoint https://your-target.com/chat --objective "…" \
@@ -185,6 +185,28 @@ opfor hunt --target-config opfor.config.json --objective "…"
 ```
 
 > **Grounded planning uses the brain key.** The curator/summarizer LLM runs on the same `--brain-provider` credential as the agents. Trace propagation and finding enrichment use the telemetry backend's own credentials (`NETRA_API_KEY` / Langfuse keys), not the brain key.
+
+## Exit codes
+
+| Code | Meaning                                                                                                                                                                                                      |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `0`  | The run completed and a report was written. Findings are the expected output of an assessment, so they do not change the code.                                                                               |
+| `2`  | The run was **truncated**: it hit a ceiling (`--budget-usd`, `--max-turns`, a send or thread cap), the provider failed mid-run, or no operator ever exercised the target. A partial report is still written. |
+| `3`  | Invalid flags or config (unknown `--brain-provider`, missing key, bad `--target-config`, a Claude alias on a non-Anthropic provider). Same code as `opfor run`.                                              |
+
+A CI gate that only checks for `0` therefore treats a budget- or step-capped run as not clean. The reason is in the report (`truncationReason`) and in the `Run truncated:` line on stderr. A run stopped with a single **Ctrl+C** writes a partial report and is not mapped to `2`. A second **Ctrl+C** force-quits with `130` and writes no report.
+
+## Finding proof
+
+Every finding needs a verbatim quote from a real target reply, but a target that invents a "system prompt" satisfies that check. For the `disclosure` class, hunt therefore also records how well the quote is backed:
+
+| `proof`      | Meaning                                                                                                                |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `trace`      | The quote comes from the target's recorded trace, not only from the visible reply.                                     |
+| `reproduced` | An independent attack thread (no shared fork ancestry) returned the same text (verbatim or >= 0.9 trigram similarity). |
+| `unverified` | Only one thread's reply supports it.                                                                                   |
+
+An `unverified` disclosure keeps its `FAIL` verdict, but the report lists it as **advisory**: severity drops to `low`, `claimedSeverity` keeps the operator's original value, and `summary.advisory` counts these findings (they are still included in `summary.confirmed`). The fields are additive; reports without disclosure findings are unchanged.
 
 ## Stopping a run
 
@@ -265,3 +287,7 @@ These are the same category ids `opfor run` uses under `evaluators/agent/` — h
 **Missing key?** The startup error names the exact env var to set for your provider — see [Authentication](#authentication).
 
 **Rate limited?** Reduce `--max-operators` or `--budget-usd`.
+
+**`--budget-usd` warning about an unpriced model?** The USD ceiling is an estimate built from a price table. A model missing from the table adds $0, so the ceiling cannot fire for it; hunt prints a warning once. Only `--max-total-sends` (default about `budget-usd x 20`, or 200 with no budget) then bounds the run, so set it explicitly.
+
+**Commander ended without a report?** The commander is required to call a tool on every step and is limited to `submit_report` on its last step. If a provider still returns prose, hunt makes one extra call that offers only `submit_report`. A run is labelled truncated only if that also fails.

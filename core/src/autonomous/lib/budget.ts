@@ -12,6 +12,7 @@ import type { LanguageModel } from "ai";
 import { RateLimiter } from "../../lib/rateLimiter.js";
 import { TokenTracker } from "../../execute/tokenTracker.js";
 import { estimateRunCost } from "../../pricing/estimateCost.js";
+import { log } from "../../lib/logger.js";
 
 /** Token usage as the AI SDK reports it on a completed step. */
 export interface StepUsage {
@@ -55,6 +56,8 @@ export class BudgetGuard {
   readonly tokens = new TokenTracker();
   private readonly rateLimiter: RateLimiter;
   private sendsUsed = 0;
+  /** Models already warned about as missing from the price table (one warning each). */
+  private readonly warnedUnpriced = new Set<string>();
 
   constructor(opts: BudgetGuardOptions) {
     this.maxThreadTurns = opts.maxThreadTurns;
@@ -148,6 +151,26 @@ export class BudgetGuard {
       },
       { model, role }
     );
+    this.warnIfUnpriced();
+  }
+
+  /**
+   * Warn once per model that has no entry in the price table. Such a model adds $0 to
+   * `spentUsd`, so a `--budget-usd` ceiling can never fire on its spend; only the send cap
+   * (`maxTotalSends`) bounds the run. Silent when no USD ceiling is configured.
+   */
+  private warnIfUnpriced(): void {
+    if (this.budgetUsd === undefined) return;
+    const cost = estimateRunCost(this.tokens.breakdown);
+    if (!cost || cost.complete) return;
+    for (const key of cost.unpricedModels) {
+      if (this.warnedUnpriced.has(key)) continue;
+      this.warnedUnpriced.add(key);
+      log.warn(
+        `no price known for model "${key}", so --budget-usd ($${this.budgetUsd}) is not enforced for its spend. ` +
+          `Only the send cap (${this.maxTotalSends} target calls, set with --max-total-sends) limits this run.`
+      );
+    }
   }
 
   /**

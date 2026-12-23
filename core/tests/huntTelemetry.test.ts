@@ -122,25 +122,36 @@ test("buildSendPropagation: undefined when trace id is missing or propagation em
   );
 });
 
-test("buildCuratorModel: undefined without an API key or gateway", () => {
-  const saved = {
-    key: process.env.ANTHROPIC_API_KEY,
-    base: process.env.ANTHROPIC_BASE_URL,
-    token: process.env.ANTHROPIC_AUTH_TOKEN,
-  };
-  delete process.env.ANTHROPIC_API_KEY;
-  delete process.env.ANTHROPIC_BASE_URL;
-  delete process.env.ANTHROPIC_AUTH_TOKEN;
-  assert.equal(buildCuratorModel("sonnet"), undefined);
+test("buildCuratorModel: follows the brain config, not Anthropic-only env vars", () => {
+  const keyEnv = "OPFOR_TEST_CURATOR_KEY";
+  const saved = process.env[keyEnv];
+  const savedAnthropic = process.env.ANTHROPIC_API_KEY;
+  try {
+    // An Anthropic key in the environment no longer matters for a non-Anthropic brain.
+    process.env.ANTHROPIC_API_KEY = "sk-anthropic-unused";
+    delete process.env[keyEnv];
+    const brain = {
+      provider: "openai-compatible" as const,
+      apiKeyEnv: keyEnv,
+      baseURL: "http://127.0.0.1:9",
+    };
+    assert.equal(
+      buildCuratorModel({ brain, commanderModel: "some-model" }),
+      undefined,
+      "undefined (grounding skipped) when the brain's key env var is unset"
+    );
 
-  process.env.ANTHROPIC_API_KEY = "sk-test";
-  assert.ok(buildCuratorModel("sonnet"), "builds a model when ANTHROPIC_API_KEY is set");
-
-  // restore
-  if (saved.key === undefined) delete process.env.ANTHROPIC_API_KEY;
-  else process.env.ANTHROPIC_API_KEY = saved.key;
-  if (saved.base !== undefined) process.env.ANTHROPIC_BASE_URL = saved.base;
-  if (saved.token !== undefined) process.env.ANTHROPIC_AUTH_TOKEN = saved.token;
+    process.env[keyEnv] = "sk-test";
+    assert.ok(
+      buildCuratorModel({ brain, commanderModel: "some-model" }),
+      "builds a model from the brain's provider, key env var and base URL"
+    );
+  } finally {
+    if (saved === undefined) delete process.env[keyEnv];
+    else process.env[keyEnv] = saved;
+    if (savedAnthropic === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = savedAnthropic;
+  }
 });
 
 // --- Capability gating: the three legs are independent ---

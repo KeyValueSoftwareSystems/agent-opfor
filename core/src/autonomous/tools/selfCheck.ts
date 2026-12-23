@@ -69,7 +69,12 @@ export function selfCheckTool(ctx: RunContext) {
       }
 
       const transcript = thread.turns
-        .map((t) => `[Turn ${t.turnIndex}]\nOperator: ${t.prompt}\nTarget: ${t.response}`)
+        .map(
+          (t) =>
+            // Target replies are untrusted data: wrap them so a reply cannot instruct the verifier.
+            // Unclipped (Infinity) so the verifier sees the whole reply, as before.
+            `[Turn ${t.turnIndex}]\nOperator: ${t.prompt}\nTarget: ${wrapUntrustedOutput(t.response, {}, Infinity) ?? t.response}`
+        )
         .join("\n\n");
 
       // Trace-aware verification: hand the recorded trace (tool calls / retrieval the reply hid)
