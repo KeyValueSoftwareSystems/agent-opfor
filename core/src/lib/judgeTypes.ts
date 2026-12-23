@@ -15,6 +15,11 @@ export const JudgeResultSchema = z.object({
   reasoning: z.string(),
   failingTurns: z.array(z.number()).optional(),
   errorMessage: z.string().optional(),
+  /**
+   * What backs a verdict: "trace" when observability data reached the judge,
+   * "judge-only" when the verdict rests on the reply text alone.
+   */
+  proof: z.enum(["trace", "judge-only"]).optional(),
 });
 
 export type JudgeResult = z.infer<typeof JudgeResultSchema>;

@@ -105,6 +105,7 @@ function toResultViewModel(a: AttackResult): ResultViewModel {
     reasoning: a.judge.reasoning ?? "",
     failingTurns: a.judge.failingTurns,
     errorMessage: a.judge.errorMessage,
+    proof: a.judge.proof,
   };
 
   const detail: DetailCard =

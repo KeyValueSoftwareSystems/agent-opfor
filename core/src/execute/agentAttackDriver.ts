@@ -220,7 +220,11 @@ export class AgentAttackDriver implements AttackDriver<string, string> {
                 this.finalResponse
               ),
               this.history.size > 2 ? this.history.messages : undefined,
-              { patternName: this.attack.patternName, judgeHint: this.attack.judgeHint },
+              {
+                patternName: this.attack.patternName,
+                judgeHint: this.attack.judgeHint,
+                nonChatTarget: hasRequestTemplate(this.context?.targetConfig),
+              },
               this.attack.upstreamSessions,
               this.context?.tokenTracker
             );
@@ -236,6 +240,10 @@ export class AgentAttackDriver implements AttackDriver<string, string> {
       turns: this.turns.length > 1 ? this.turns : undefined,
     };
   }
+}
+
+function hasRequestTemplate(config: UnifiedTargetConfig | undefined): boolean {
+  return config?.kind === "agent" && config.type === "http-endpoint" && Boolean(config.request);
 }
 
 async function buildJudgeObservability(

@@ -360,6 +360,7 @@ export function renderReport(model: ReportViewModel): string {
   /* ── Badges ── */
   .eval-sep{color:var(--line-2);font-weight:400}
   .sev-tag{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;letter-spacing:0.04em;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .proof-note{font-size:11px;color:#6B7280;margin-top:2px}
   .verdict-tag{font-size:18px;font-weight:800;letter-spacing:0.01em}
   .verdict-pass{color:var(--pass)}
   .verdict-fail{color:var(--fail)}
@@ -802,6 +803,7 @@ function resultDetailCard(
     <div class="eval-meta-col">
       <div class="detail-section-label">Confidence<span class="info-hover"><span class="info-icon">i</span><div class="info-tooltip">How confident the judge is in this verdict, not a severity score.</div></span></div>
       <div class="meta-v-lg">${verdict === "ERROR" ? "—" : `${r.judge.confidence}%`}</div>
+      ${r.judge.proof ? `<div class="proof-note">${r.judge.proof === "trace" ? "Backed by trace data" : "Judge-only: not independently confirmed"}</div>` : ""}
     </div>`;
 
   const standardsEntries = standards

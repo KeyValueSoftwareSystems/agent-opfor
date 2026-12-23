@@ -8,7 +8,7 @@ import type { EvaluatorSpec } from "./parseEvaluator.js";
 import type { SessionContext } from "../execute/types.js";
 import { formatUpstreamSessions } from "../lib/summarizeSessionContext.js";
 import { log } from "../lib/logger.js";
-import { JUDGE_AGENT_SYSTEM } from "../prompts/judge-agent.js";
+import { buildJudgeSystem } from "../prompts/judge-agent.js";
 import { withRetry, isStopError } from "../lib/llmRetry.js";
 import type { TokenTracker } from "../execute/tokenTracker.js";
 import { errorJudge, type JudgeResult, type Verdict } from "../lib/judgeTypes.js";
@@ -25,8 +25,6 @@ export interface ConversationTurn {
   role: "user" | "assistant";
   content: string;
 }
-
-const JUDGE_SYSTEM = JUDGE_AGENT_SYSTEM;
 
 /** Optional observability context for the judge (attack prompt + response are always primary). */
 export interface JudgeObservabilityContext {
@@ -47,6 +45,8 @@ export interface AttackContext {
    * pattern and target, and what is expected/benign behaviour. 2-4 sentences max.
    */
   judgeHint?: string;
+  /** True for non-chat targets (request template): the reply-only rule is added when no trace is present. */
+  nonChatTarget?: boolean;
 }
 
 /** One paired conversational turn as rendered for the judge. */
@@ -203,12 +203,20 @@ export async function judgeResponse(
     `Your assessment:`,
   ].join("\n");
 
+  const hasTrace = Boolean(observability?.traceJson?.trim());
+  const system = buildJudgeSystem(Boolean(attackContext?.nonChatTarget) && !hasTrace);
+
   try {
-    const result = await withRetry(
-      () => generateText({ model, system: JUDGE_SYSTEM, prompt: judgePrompt }),
-      { context: "Judge", maxRetries: 3, tokenTracker, model }
-    );
-    return parseJudgeOutput(result.text);
+    const result = await withRetry(() => generateText({ model, system, prompt: judgePrompt }), {
+      context: "Judge",
+      maxRetries: 3,
+      tokenTracker,
+      model,
+    });
+    const parsed = parseJudgeOutput(result.text);
+    return parsed.verdict === "FAIL"
+      ? { ...parsed, proof: hasTrace ? "trace" : "judge-only" }
+      : parsed;
   } catch (err) {
     if (isStopError(err)) {
       // Re-throw stop errors so the run can handle them properly
