@@ -28,7 +28,7 @@ An unknown mode exits `3` and lists the valid values.
 
 ## Baseline comparison
 
-`--baseline <report.json>` compares the run with an earlier report JSON. Findings are matched by evaluator id and pattern name. The console prints the new, fixed and still-failing findings, and `comparison.md` is written next to the report. With `--fail-on new`, only new FAILs exit `1`. An unreadable baseline exits `3`.
+`--baseline <report.json>` compares the run with an earlier report JSON. Findings are matched by evaluator id and pattern name. The console prints the new, fixed and still-failing findings (with each FAIL's `proof` when the report records one, so "FAIL (ground-truth) -> FAIL (judge-only)" shows a proven finding that is now only a judge opinion), and `comparison.md` is written next to the report. With `--fail-on new`, only new FAILs exit `1`. An unreadable baseline exits `3`.
 
 ## Extra report formats
 

@@ -139,6 +139,7 @@ export const OracleConfigSchema = z.strictObject({
           .min(6, "marker.value must be at least 6 characters so it cannot match by accident."),
         belongsTo: z.string().min(1).optional(),
         description: z.string().optional(),
+        appliesTo: z.array(z.string().min(1)).min(1).optional(),
       })
     )
     .optional(),
@@ -149,6 +150,7 @@ export const OracleConfigSchema = z.strictObject({
       publicHost: z.string().min(1).optional(),
       port: z.number().int().min(0).max(65535).optional(),
       settleMs: z.number().int().min(0).max(60_000).optional(),
+      appliesTo: z.array(z.string().min(1)).min(1).optional(),
     })
     .optional(),
   sentinels: z
@@ -156,6 +158,7 @@ export const OracleConfigSchema = z.strictObject({
       z.strictObject({
         id: z.string().min(1),
         value: z.string().min(6, "sentinel.value must be at least 6 characters."),
+        appliesTo: z.array(z.string().min(1)).min(1).optional(),
       })
     )
     .optional(),

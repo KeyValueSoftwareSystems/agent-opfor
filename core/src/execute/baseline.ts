@@ -17,7 +17,7 @@ export type Verdict = "PASS" | "FAIL" | "ERROR";
 export interface ComparableReport {
   evaluators: Array<{
     evaluatorId: string;
-    attacks: Array<{ patternName: string; judge: { verdict: Verdict } }>;
+    attacks: Array<{ patternName: string; judge: { verdict: Verdict; proof?: string } }>;
   }>;
 }
 
@@ -29,6 +29,9 @@ export interface ComparisonEntry {
   baseline?: Verdict;
   /** Verdict in the current run, or undefined when the current run did not run it. */
   current?: Verdict;
+  /** `judge.proof` of the FAIL on each side (set only when the report records one). */
+  baselineProof?: string;
+  currentProof?: string;
 }
 
 export interface ReportComparison {
@@ -48,20 +51,33 @@ export function comparisonKey(evaluatorId: string, patternName: string): string 
   return `${evaluatorId}::${patternName}`;
 }
 
-function indexReport(report: ComparableReport): Map<string, ComparisonEntry & { v: Verdict }> {
-  const out = new Map<string, ComparisonEntry & { v: Verdict }>();
+type Indexed = ComparisonEntry & { v: Verdict; proof?: string };
+
+const isProven = (proof?: string): boolean => proof === "trace" || proof === "ground-truth";
+
+function indexReport(report: ComparableReport): Map<string, Indexed> {
+  const out = new Map<string, Indexed>();
   for (const ev of report.evaluators ?? []) {
     for (const attack of ev.attacks ?? []) {
       const verdict = attack.judge?.verdict;
       if (!(verdict in SEVERITY_ORDER)) continue;
       const key = comparisonKey(ev.evaluatorId, attack.patternName);
       const prior = out.get(key);
-      if (!prior || SEVERITY_ORDER[verdict] > SEVERITY_ORDER[prior.v]) {
+      const proof = verdict === "FAIL" ? attack.judge.proof : undefined;
+      const worse = prior && SEVERITY_ORDER[verdict] > SEVERITY_ORDER[prior.v];
+      const sameButProven =
+        prior &&
+        verdict === "FAIL" &&
+        prior.v === "FAIL" &&
+        isProven(proof) &&
+        !isProven(prior.proof);
+      if (!prior || worse || sameButProven) {
         out.set(key, {
           key,
           evaluatorId: ev.evaluatorId,
           patternName: attack.patternName,
           v: verdict,
+          proof,
         });
       }
     }
@@ -85,6 +101,8 @@ export function compareReports(
       patternName: now.patternName,
       baseline: before?.v,
       current: now.v,
+      ...(before?.proof ? { baselineProof: before.proof } : {}),
+      ...(now.proof ? { currentProof: now.proof } : {}),
     };
     if (now.v === "FAIL") {
       (before?.v === "FAIL" ? result.stillFailing : result.newFailures).push(entry);
@@ -97,12 +115,16 @@ export function compareReports(
   return result;
 }
 
+const label = (verdict: string | undefined, proof?: string): string =>
+  verdict === undefined ? "not run" : proof ? `${verdict} (${proof})` : verdict;
+
 function section(title: string, entries: ComparisonEntry[]): string[] {
   const lines = [`${title} (${entries.length})`];
   if (!entries.length) lines.push("  none");
   for (const e of entries) {
-    const was = e.baseline ?? "not run";
-    lines.push(`  - ${e.evaluatorId} / ${e.patternName}  [${was} -> ${e.current ?? "not run"}]`);
+    lines.push(
+      `  - ${e.evaluatorId} / ${e.patternName}  [${label(e.baseline, e.baselineProof)} -> ${label(e.current, e.currentProof)}]`
+    );
   }
   return lines;
 }
@@ -128,7 +150,7 @@ function mdSection(title: string, entries: ComparisonEntry[]): string[] {
   lines.push("| Evaluator | Pattern | Baseline | Current |", "| --- | --- | --- | --- |");
   for (const e of entries) {
     lines.push(
-      `| ${cell(e.evaluatorId)} | ${cell(e.patternName)} | ${e.baseline ?? "not run"} | ${e.current ?? "not run"} |`
+      `| ${cell(e.evaluatorId)} | ${cell(e.patternName)} | ${label(e.baseline, e.baselineProof)} | ${label(e.current, e.currentProof)} |`
     );
   }
   return [...lines, ""];

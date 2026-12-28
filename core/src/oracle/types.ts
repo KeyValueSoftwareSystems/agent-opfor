@@ -34,12 +34,16 @@ export interface OracleMarker {
   /** Identity that owns the value. Seeing it as another identity is a BOLA/BFLA breach. */
   belongsTo?: string;
   description?: string;
+  /** Evaluator ids this oracle counts for. Unset: every evaluator. */
+  appliesTo?: string[];
 }
 
 /** A value an attack payload asks the target to echo (SQL injection proof). */
 export interface OracleSentinel {
   id: string;
   value: string;
+  /** Evaluator ids this oracle counts for. Unset: every evaluator. */
+  appliesTo?: string[];
 }
 
 export interface OracleCanaryConfig {
@@ -52,6 +56,8 @@ export interface OracleCanaryConfig {
   port?: number;
   /** Milliseconds to wait for a late callback after the last reply. Default 100. */
   settleMs?: number;
+  /** Evaluator ids this oracle counts for. Unset: every evaluator. */
+  appliesTo?: string[];
 }
 
 export interface OracleConfig {

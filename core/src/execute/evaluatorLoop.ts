@@ -213,7 +213,7 @@ export async function runEvaluatorAttacks(
                   targetConfig: config.target,
                   telemetry: config.telemetry,
                   tokenTracker: evalTracker,
-                  oracle: ctx.oracle?.forAttack(),
+                  oracle: ctx.oracle?.forAttack(evaluator.id),
                 },
                 signal
               );

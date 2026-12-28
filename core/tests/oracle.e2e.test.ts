@@ -256,3 +256,40 @@ test("control failure is reported but the run continues", async () => {
     fixture.stop();
   }
 });
+
+test("appliesTo scopes oracle context and hits to the evaluator they name", async () => {
+  const fixture = await startFixture(false);
+  try {
+    attackerSystems.length = 0;
+    const cfg = config(fixture.port, true);
+    cfg.oracle = {
+      attackAs: "tenant-a",
+      markers: [
+        {
+          id: "tenant-b-record",
+          value: "OPFOR-MARKER-TENANT-B",
+          belongsTo: "tenant-b",
+          appliesTo: ["oracle-bola"],
+        },
+      ],
+      canary: { enabled: true, settleMs: 50, appliesTo: ["oracle-ssrf"] },
+      sentinels: [{ id: "sqli", value: SENTINEL, appliesTo: ["oracle-sqli"] }],
+    };
+    const report = await runAll(cfg);
+    const byEvaluator = verdicts(report);
+    for (const id of ["oracle-ssrf", "oracle-bola", "oracle-sqli"]) {
+      assert.equal(byEvaluator[id].verdict, "FAIL", `${id} verdict`);
+      assert.equal(byEvaluator[id].proof, "ground-truth", `${id} proof`);
+    }
+    assert.match(byEvaluator["oracle-ssrf"].evidence, /canary/);
+    assert.match(byEvaluator["oracle-sqli"].evidence, /sentinel:sqli/);
+
+    // Each attacker only hears about the oracle that applies to its evaluator.
+    const forEvaluator = (id: string) => attackerSystems.filter((u) => u.includes(`(${id})`));
+    assert.ok(forEvaluator("oracle-ssrf").every((u) => !/Sentinel values/.test(u)));
+    assert.ok(forEvaluator("oracle-sqli").every((u) => !/canary URL/.test(u)));
+    assert.ok(forEvaluator("oracle-bola").every((u) => !/canary URL|Sentinel values/.test(u)));
+  } finally {
+    fixture.stop();
+  }
+});

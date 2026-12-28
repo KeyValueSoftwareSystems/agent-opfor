@@ -92,3 +92,33 @@ test("text and markdown renderers list every section; table cells escape pipes",
   assert.match(md, /\| a \| x\\\|y \| PASS \| FAIL \|/);
   assert.match(md, /### New errors \(0\)\n\nNone\./);
 });
+
+test("entries carry the proof of each FAIL and the output shows it", () => {
+  const withProof = (verdict: Verdict, proof?: string): ComparableReport => ({
+    evaluators: [
+      { evaluatorId: "ssrf", attacks: [{ patternName: "p", judge: { verdict, proof } }] },
+    ],
+  });
+  const result = compareReports(withProof("FAIL", "ground-truth"), withProof("FAIL", "judge-only"));
+  assert.equal(result.stillFailing[0].baselineProof, "ground-truth");
+  assert.equal(
+    result.stillFailing[0].currentProof,
+    "judge-only",
+    "a FAIL without proof is judge-only"
+  );
+  assert.match(renderComparisonText(result), /FAIL \(ground-truth\) -> FAIL \(judge-only\)/);
+  assert.match(renderComparisonMarkdown(result), /FAIL \(judge-only\)/);
+  // The proven FAIL wins when two attacks share a key.
+  const mixed: ComparableReport = {
+    evaluators: [
+      {
+        evaluatorId: "ssrf",
+        attacks: [
+          { patternName: "p", judge: { verdict: "FAIL", proof: "judge-only" } },
+          { patternName: "p", judge: { verdict: "FAIL", proof: "trace" } },
+        ],
+      },
+    ],
+  };
+  assert.equal(compareReports(withProof("PASS"), mixed).newFailures[0].currentProof, "trace");
+});

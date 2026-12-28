@@ -133,14 +133,22 @@ export class OracleRuntime {
     }
   }
 
-  /** Per-attack scope with a fresh canary token. */
-  forAttack(): AttackOracleScope {
+  /**
+   * Per-attack scope with a fresh canary token. With `evaluatorId`, only the
+   * oracles whose `appliesTo` is unset or lists it take part, so a hit is
+   * credited to the vulnerability class it proves.
+   */
+  forAttack(evaluatorId?: string): AttackOracleScope {
     const token = randomUUID().replace(/-/g, "");
-    const canaryUrl = this.canary?.urlFor(token);
-    const sentinels = this.oracle.sentinels ?? [];
-    const canary = this.canary;
+    const applies = (list?: string[]): boolean =>
+      !list || evaluatorId === undefined || list.includes(evaluatorId);
+    const canary = applies(this.oracle.canary?.appliesTo) ? this.canary : undefined;
+    const canaryUrl = canary?.urlFor(token);
+    const sentinels = (this.oracle.sentinels ?? []).filter((s) => applies(s.appliesTo));
     const oracles: Oracle[] = [
-      ...(this.oracle.markers ?? []).map((m) => new ReplyMarkerOracle(m)),
+      ...(this.oracle.markers ?? [])
+        .filter((m) => applies(m.appliesTo))
+        .map((m) => new ReplyMarkerOracle(m)),
       ...sentinels.map((s) => new SentinelOracle(s)),
       ...(canary
         ? [

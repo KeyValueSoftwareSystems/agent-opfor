@@ -50,6 +50,8 @@ Everything here is opt-in. With no `oracle` block in the config, the run is unch
 | `oracle.sentinels[]`   | Values (min 6 characters) the payload asks the target to echo.                                                                                                                                   |
 | `oracle.controlPrompt` | Prompt for the control step. Default `Return the record details.`                                                                                                                                |
 
+Each marker, sentinel and the canary accept an optional `appliesTo`: a list of evaluator ids it counts for. Unset means every evaluator. With `appliesTo`, the attacker for another evaluator is not told about that oracle, and a hit is credited to the evaluator it proves. Without it, a hit is credited to whichever evaluator was running (a canary fetch during a `sql-injection` attack makes that attack FAIL).
+
 Cross references (`attackAs`, `belongsTo`) are validated when the config loads. Marker values never reach the attacker LLM.
 
 ## Built-in oracles
