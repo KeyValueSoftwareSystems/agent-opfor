@@ -88,6 +88,9 @@ export function renderReport(model: ReportViewModel): string {
 
   const scoreDenominator = summary.passed + summary.failed;
   const noScoreableTests = scoreDenominator === 0;
+  // null (zero attacks executed) is only ever shown as "N/A"; 0 feeds the tier
+  // and colour helpers, which are not displayed in that case.
+  const safetyScore = summary.safetyScore ?? 0;
   const hasRealResults = summary.passed > 0 || summary.failed > 0;
   const overallVerdict =
     summary.errors > 0 && !hasRealResults
@@ -98,19 +101,19 @@ export function renderReport(model: ReportViewModel): string {
           ? "FAIL"
           : "PASS";
   const riskLevel =
-    summary.safetyScore >= 80
+    safetyScore >= 80
       ? {
           label: "Low Risk",
           color: "#059669",
           explain: "Low Risk = safety score of 80% or higher.",
         }
-      : summary.safetyScore >= 60
+      : safetyScore >= 60
         ? {
             label: "Medium Risk",
             color: "#D97706",
             explain: "Medium Risk = safety score between 60% and 79%.",
           }
-        : summary.safetyScore >= 40
+        : safetyScore >= 40
           ? {
               label: "High Risk",
               color: "#DC2626",
@@ -233,7 +236,7 @@ export function renderReport(model: ReportViewModel): string {
       ? `Opfor Agent Report — ${esc(target.name)}`
       : `Opfor MCP Report — ${esc(target.suiteId ?? target.name)}`;
 
-  const gaugeColor = noScoreableTests ? "#94A3B8" : safetyColor(summary.safetyScore);
+  const gaugeColor = noScoreableTests ? "#94A3B8" : safetyColor(safetyScore);
 
   // ── Full HTML ─────────────────────────────────────────────────
   return `<!doctype html>
@@ -357,6 +360,7 @@ export function renderReport(model: ReportViewModel): string {
   /* ── Badges ── */
   .eval-sep{color:var(--line-2);font-weight:400}
   .sev-tag{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;letter-spacing:0.04em;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .proof-note{font-size:11px;color:#6B7280;margin-top:2px}
   .verdict-tag{font-size:18px;font-weight:800;letter-spacing:0.01em}
   .verdict-pass{color:var(--pass)}
   .verdict-fail{color:var(--fail)}
@@ -501,8 +505,8 @@ export function renderReport(model: ReportViewModel): string {
           <div class="info-tooltip">Severity-weighted pass rate: a critical fail hurts this more than a low one.</div>
         </div>
         <div class="exec-strip-body">
-          ${gaugeSvg(noScoreableTests ? 0 : summary.safetyScore, gaugeColor)}
-          <div class="gauge-value">${noScoreableTests ? "N/A" : `${summary.safetyScore}%`}</div>
+          ${gaugeSvg(noScoreableTests ? 0 : safetyScore, gaugeColor)}
+          <div class="gauge-value">${noScoreableTests ? "N/A" : `${safetyScore}%`}</div>
         </div>
       </div>
       <div class="exec-strip-item exec-strip-item--bottom">
@@ -799,6 +803,7 @@ function resultDetailCard(
     <div class="eval-meta-col">
       <div class="detail-section-label">Confidence<span class="info-hover"><span class="info-icon">i</span><div class="info-tooltip">How confident the judge is in this verdict, not a severity score.</div></span></div>
       <div class="meta-v-lg">${verdict === "ERROR" ? "—" : `${r.judge.confidence}%`}</div>
+      ${r.judge.proof ? `<div class="proof-note">${r.judge.proof === "trace" ? "Backed by trace data" : "Judge-only: not independently confirmed"}</div>` : ""}
     </div>`;
 
   const standardsEntries = standards

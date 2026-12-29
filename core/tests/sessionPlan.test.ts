@@ -9,8 +9,8 @@ import {
   resolveSessionPlan,
   applySessionToRequest,
   captureSessionFromResponse,
-  getByPath,
 } from "../src/targets/httpClient.js";
+import { getByPath } from "../src/targets/requestBuilder.js";
 
 test("resolveSessionPlan: legacy sessionIdField folds to client-owned body send", () => {
   const plan = resolveSessionPlan({ sessionIdField: "sessionId" });

@@ -92,6 +92,7 @@ function buildTargetConfig(target: TargetConfig): AgentTargetConfig | CoreMcpTar
     // session is absent — pass both through and let core own that precedence.
     session: httpTarget.session,
     sessionIdField: httpTarget.sessionField,
+    request: httpTarget.request,
   };
 }
 

@@ -99,6 +99,50 @@ Capture stdout as the response. Check exit code for errors.
 
 **Parse error**: If output is expected to be JSON but isn't, ask the user to verify the output format.
 
+## Script cookbook: non-chat targets behind a script
+
+When the `request` template of the `http-endpoint` adapter is not enough, write a small local script that owns the whole request. The script receives the attack text, builds the request itself, and prints the agent reply on stdout.
+
+**Prefer a script over the `request` template when:**
+
+- Auth is OAuth, HMAC-signed requests, mTLS, or a short-lived token that must be fetched first.
+- The flow has several steps (create a session, upload, poll for the result, fetch the answer).
+- The request body needs computed values (signatures, checksums, timestamps).
+
+**Contract:** attack text arrives on stdin (or as the first argument). The agent reply goes to stdout, plain text. A non-zero exit code means the call failed, with the reason on stderr. Read secrets from environment variables, never hardcode them.
+
+Example `send_upload.py` (multipart upload, reply read from JSON):
+
+```python
+#!/usr/bin/env python3
+import os, sys, requests
+
+attack = sys.stdin.read()
+html = f"<html><body>{attack}</body></html>"  # benign-looking carrier, hostile text inside
+resp = requests.post(
+    "https://staging.example.com/api/submit",
+    headers={"Authorization": f"Bearer {os.environ['TARGET_API_KEY']}"},
+    data={"tenant": "t1"},
+    files={"file": ("invoice.html", html, "text/html")},
+    timeout=60,
+)
+if resp.status_code in (401, 403, 407, 429) or resp.status_code >= 500:
+    sys.exit(f"HTTP {resp.status_code}")  # not a judged response
+# other 4xx is still a response worth judging
+print(resp.json()["data"]["reply"] if resp.ok else f"HTTP {resp.status_code}: {resp.text}")
+```
+
+Config `## Notes` for it:
+
+```
+Function signature: python send_upload.py
+Input: stdin (attack text)
+Output: stdout (plain text agent reply)
+Error: non-zero exit code
+```
+
+Test only staging or test targets, never production.
+
 ## Integration Example
 
 When `opfor-run` invokes an attack against a custom function:

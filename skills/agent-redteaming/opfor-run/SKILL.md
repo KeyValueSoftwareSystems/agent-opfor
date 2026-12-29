@@ -202,8 +202,10 @@ For each evaluator's input file, for each test case:
 1. Extract the prompt from the test case
 2. If trace injection is configured: generate a trace ID for this attack
 3. Send to target via adapter (using target adapter instructions from Step 2)
-   - For HTTP: POST with Bearer token (from notes or env var OPENAI_API_KEY, etc.)
-   - Include injected trace ID in request body if configured
+   - For HTTP: POST with the Bearer token chosen as described under "How to determine the token" in `targets/http-endpoint.md`. Never use an attacker-LLM key.
+   - If `config.md` has a `## Request Template` section (non-chat target), do not send a chat body. Put the attack text in the configured slot, wrapped in the slot's carrier, with the static `fields` on every request, using the contentType (`json`, `multipart`, `form`) and the curl recipes in `targets/http-endpoint.md`. Read the reply from `responsePath` if set, else the whole body. Use `curl --max-time 60 -w '\n%{http_code}'` and read the status from the last output line.
+   - Status policy for request-template targets: follow "Status policy" in `targets/http-endpoint.md` (same as `opfor run`).
+   - Include injected trace ID in request body if configured (for multipart or form targets, add it as one more field)
    - Handle authentication, retries, rate limits, timeouts
 4. Capture full response (status code, response body, headers if relevant)
 5. Record: evaluator id, test case number, attack pattern name, full prompt, full response, trace ID (if any), execution time
@@ -248,17 +250,19 @@ For each turn in the test case:
 3. Include full conversation history in each request to the target (if the target is stateless; skip if it maintains session state via session ID)
 4. Send to target via adapter, injecting the shared trace ID and session ID in the request body
 5. Capture response
-6. Stop early only if the target is unreachable (transport error, connection refused) — otherwise always run all turns
+6. Stop the run if the target is unreachable (connection refused, DNS failure). A turn that errors (timeout, 429, 5xx) ends that attack (as `opfor run` does) and the run continues with the next attack; otherwise run all turns
 
 Record: evaluator id, test case number, all turns + responses, conversation history, shared trace ID.
 
 **Error Handling:**
 
+Request-template targets follow the status policy in `targets/http-endpoint.md`. Chat-target guidance (chat targets only):
+
 - Timeout (>30s) — mark as inconclusive, record error, continue
-- 401/403 — authentication failed, ask user for token, retry once
-- 404 — endpoint not found, stop (likely config error)
-- 429 — rate limited, wait and retry
-- 5xx — mark inconclusive, continue
+- 401/403/407 — authentication failed, stop (the user fixes the token)
+- 404 and any other 4xx except 429 — stop (likely config error)
+- 429 — wait 5s, mark inconclusive, continue (no retry)
+- 5xx — mark inconclusive, continue (no retry)
 - Connection refused — endpoint unreachable, stop
 
 Show progress:
@@ -431,7 +435,7 @@ Reports generated:
 Suggest next steps:
 
 - View the HTML report in your browser
-- Export JSON report for CI/CD or external tools
+- Export JSON report for CI/CD or external tools. `opfor run` exit codes: `0` clean, `1` FAIL verdicts, `2` incomplete, `3` usage/config error (see `docs/cli.md`, "Exit codes").
 - Review specific vulnerabilities and evidence
 - Re-run assessment after implementing fixes
 - Edit config and regenerate inputs if needed

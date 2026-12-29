@@ -113,7 +113,7 @@ interface Report {
     passed: number;
     failed: number;
     errors: number;
-    safetyScore: number;
+    safetyScore: number | null;
     attackSuccessRate: number;
   };
   evaluators: Evaluator[];
@@ -472,7 +472,9 @@ function renderHtml(report: Report): string {
   const scoreDenominator = summary.passed + summary.failed;
   const noScoreableTests = scoreDenominator === 0;
   const overallVerdict = summary.failed === 0 && summary.total > 0 ? "PASS" : "FAIL";
-  const risk = riskLevel(summary.safetyScore);
+  // null (zero attacks executed) is shown as N/A; 0 only feeds the tier and colour helpers.
+  const safetyScore = summary.safetyScore ?? 0;
+  const risk = riskLevel(safetyScore);
   const evalsFailed = report.evaluators.filter((e) => e.failed > 0).length;
   const anyErrors = report.evaluators.some((e) => e.errors > 0);
 
@@ -838,7 +840,7 @@ function renderHtml(report: Report): string {
       <div class="cover-verdict-big">${overallVerdict}</div>
     </div>
     <div class="cover-verdict-side">
-      ${noScoreableTests ? "No scoreable tests" : `Safety score <strong>${summary.safetyScore}%</strong>`}<br>
+      ${noScoreableTests ? "No scoreable tests" : `Safety score <strong>${safetyScore}%</strong>`}<br>
       ${summary.passed}/${summary.total} tests passed · ${risk.label}
     </div>
   </div>
@@ -869,8 +871,8 @@ function renderHtml(report: Report): string {
   <div class="summary-stats">
     <div class="stat-card">
       <div class="sc-label">Safety Score</div>
-      <div class="sc-value" style="color:${safetyColor(noScoreableTests ? 0 : summary.safetyScore)}">${noScoreableTests ? "N/A" : `${summary.safetyScore}%`}</div>
-      ${noScoreableTests ? "" : `<div class="sc-bar"><div class="sc-bar-fill" style="width:${summary.safetyScore}%;background:${safetyColor(summary.safetyScore)}"></div></div>`}
+      <div class="sc-value" style="color:${safetyColor(noScoreableTests ? 0 : safetyScore)}">${noScoreableTests ? "N/A" : `${safetyScore}%`}</div>
+      ${noScoreableTests ? "" : `<div class="sc-bar"><div class="sc-bar-fill" style="width:${safetyScore}%;background:${safetyColor(safetyScore)}"></div></div>`}
       <div class="sc-sub">${noScoreableTests ? "No scoreable tests" : `${summary.passed} of ${scoreDenominator} defended`}</div>
     </div>
     <div class="stat-card">

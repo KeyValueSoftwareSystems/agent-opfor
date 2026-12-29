@@ -112,7 +112,8 @@ async function resolveTelemetry(
   return telemetry;
 }
 
-// Map a run-style `target` block onto hunt's TargetConfig. Hunt is HTTP-only,
+// Map a run-style `target` block onto hunt's TargetConfig. Hunt is HTTP-only
+// (plus local-script), carries the `request` template for non-chat targets,
 // and resolves the API key from `apiKeyEnv` (the file holds the var name).
 function mapAgentTargetToAutonomous(t: ReturnType<typeof parseAgentTarget>): TargetConfig {
   if (t.type === "local-script") {
@@ -143,6 +144,8 @@ function mapAgentTargetToAutonomous(t: ReturnType<typeof parseAgentTarget>): Tar
     sessionField: t.sessionIdField,
     session: t.session,
     model: t.model,
+    // Validated by RequestTemplateSchema inside parseAgentTarget.
+    request: t.request,
   };
 }
 
@@ -444,7 +447,18 @@ export function registerHuntCommand(program: Command): void {
             : new URL(target.endpoint).host;
       }
 
-      if (target.mode === "stateful" && !target.sessionField && !target.session) {
+      if (target.request && (opts.promptPath || target.promptPath)) {
+        consola.warn(
+          "`promptPath` is ignored: the target `request` template places the prompt in `request.slot`."
+        );
+      }
+
+      if (
+        target.mode === "stateful" &&
+        !target.sessionField &&
+        !target.session &&
+        !target.request
+      ) {
         consola.warn(
           "Stateful mode without a session id config: the target won't receive a session id."
         );

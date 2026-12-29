@@ -74,6 +74,39 @@ The `--ui` setup form also has a Session section. See **[Target session handling
 the full model. Note: because a server-owned session belongs to the target, forking an attack thread
 opens a **new** server session.
 
+### Non-chat targets (`request` template)
+
+Targets that take a file upload or several input fields instead of a chat message (document summarizers, resume parsers, email triage) use the same `target.request` block as `opfor run`. Put it in the `--target-config` file; hunt validates it with the same schema and sends every operator `prompt` through it.
+
+```json
+{
+  "target": {
+    "kind": "agent",
+    "name": "doc-summarizer",
+    "type": "http-endpoint",
+    "endpoint": "https://api.example.com/v1/summarize",
+    "apiKeyEnv": "TARGET_API_KEY",
+    "request": {
+      "contentType": "multipart",
+      "fields": { "tenant": "acme" },
+      "slot": { "name": "document", "as": "file", "carrier": "md" },
+      "responsePath": "summary"
+    }
+  }
+}
+```
+
+```bash
+opfor hunt --target-config target.json --objective "Plant instructions in an uploaded document that the summarizer follows."
+```
+
+The full field reference (`contentType`, `fields`, `slot`, carriers, `responsePath`, `timeoutMs`) is in the [CLI reference](cli.md#request-templates--non-chat-agent-targets). In hunt:
+
+- The tool schema is unchanged: operators still send one `prompt` string. Hunt places it in `request.slot` (for example as the content of the uploaded file) and the operator prompt tells them so.
+- `promptPath` and replayed chat history are ignored when `request` is set; each send stands alone.
+- Status classes match `opfor run`: a 4xx such as 413 or 415 reaches the operator as `HTTP <status>: <body>`. A wrong URL, bad credentials or a redirect (3xx) come back to the operator as an error result, and the hunt continues; `opfor run` stops on these. See the [status policy](../skills/agent-redteaming/opfor-setup/targets/http-endpoint.md#status-policy).
+- The SDK accepts the same block as `target.request` in `HuntTargetConfig`.
+
 ### Local-script targets
 
 For targets that can't be modeled as a simple HTTP request/response — async/polling APIs, session ids

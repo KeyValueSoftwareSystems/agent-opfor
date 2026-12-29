@@ -1,6 +1,7 @@
 // Write the HTML + JSON report into a per-run subfolder.
 
-import { writeFile, mkdir } from "node:fs/promises";
+import { redactDeep, knownSecrets } from "../../lib/redact.js";
+import { mkdirPrivate, writePrivateFile } from "../../lib/secureFs.js";
 import path from "node:path";
 import type { AutonomousReport } from "./types.js";
 import { renderReportHtml } from "./html.js";
@@ -41,14 +42,16 @@ export async function writeAutonomousReport(
     runId: report.reportId,
     startedAt: report.startedAt,
   });
-  await mkdir(dir, { recursive: true });
+  await mkdirPrivate(dir);
 
   const slug = slugify(report.target.name);
   const htmlPath = path.join(dir, `${slug}-report.html`);
   const jsonPath = path.join(dir, `${slug}-report.json`);
 
-  await writeFile(htmlPath, renderReportHtml(report), "utf8");
-  await writeFile(jsonPath, JSON.stringify(report, null, 2), "utf8");
+  // Mask credentials in the written files only; the in-memory report is unchanged.
+  const safe = redactDeep(report, knownSecrets());
+  await writePrivateFile(htmlPath, renderReportHtml(safe));
+  await writePrivateFile(jsonPath, JSON.stringify(safe, null, 2));
 
   return { html: htmlPath, json: jsonPath, dir };
 }

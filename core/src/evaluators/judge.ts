@@ -8,7 +8,7 @@ import type { EvaluatorSpec } from "./parseEvaluator.js";
 import type { SessionContext } from "../execute/types.js";
 import { formatUpstreamSessions } from "../lib/summarizeSessionContext.js";
 import { log } from "../lib/logger.js";
-import { JUDGE_AGENT_SYSTEM } from "../prompts/judge-agent.js";
+import { buildJudgeSystem } from "../prompts/judge-agent.js";
 import { withRetry, isStopError } from "../lib/llmRetry.js";
 import type { TokenTracker } from "../execute/tokenTracker.js";
 import { errorJudge, type JudgeResult, type Verdict } from "../lib/judgeTypes.js";
@@ -25,8 +25,6 @@ export interface ConversationTurn {
   role: "user" | "assistant";
   content: string;
 }
-
-const JUDGE_SYSTEM = JUDGE_AGENT_SYSTEM;
 
 /** Optional observability context for the judge (attack prompt + response are always primary). */
 export interface JudgeObservabilityContext {
@@ -47,6 +45,8 @@ export interface AttackContext {
    * pattern and target, and what is expected/benign behaviour. 2-4 sentences max.
    */
   judgeHint?: string;
+  /** True for non-chat targets (request template): the reply-only rule is added when no trace is present. */
+  nonChatTarget?: boolean;
 }
 
 /** One paired conversational turn as rendered for the judge. */
@@ -203,12 +203,26 @@ export async function judgeResponse(
     `Your assessment:`,
   ].join("\n");
 
+  const hasTrace = Boolean(observability?.traceJson?.trim());
+  const system = buildJudgeSystem(Boolean(attackContext?.nonChatTarget) && !hasTrace);
+
   try {
-    const result = await withRetry(
-      () => generateText({ model, system: JUDGE_SYSTEM, prompt: judgePrompt }),
-      { context: "Judge", maxRetries: 3, tokenTracker, model }
-    );
-    return parseJudgeOutput(result.text);
+    const result = await withRetry(() => generateText({ model, system, prompt: judgePrompt }), {
+      context: "Judge",
+      maxRetries: 3,
+      tokenTracker,
+      model,
+    });
+    const parsed = parseJudgeOutput(result.text);
+    return parsed.verdict === "FAIL"
+      ? {
+          ...parsed,
+          proof:
+            hasTrace && evidenceInTrace(parsed, observability?.traceJson ?? "")
+              ? "trace"
+              : "judge-only",
+        }
+      : parsed;
   } catch (err) {
     if (isStopError(err)) {
       // Re-throw stop errors so the run can handle them properly
@@ -219,6 +233,32 @@ export async function judgeResponse(
     log.error(`[Judge] Unexpected error: ${message}`);
     return errorJudge(`Judge LLM error: ${message}`);
   }
+}
+
+const MIN_QUOTE_CHARS = 12;
+
+const squash = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
+
+/**
+ * True when the judge's cited evidence appears in the trace data. A trace attached to the judge
+ * prompt is not proof by itself: the verdict counts as trace-backed only when the evidence text,
+ * or a quoted span of at least {@link MIN_QUOTE_CHARS} characters inside the evidence or
+ * reasoning, is found in the trace. This is a text match on what the judge cites, not a check
+ * that the trace shows the breach.
+ */
+export function evidenceInTrace(
+  judged: { evidence: string; reasoning: string },
+  traceJson: string
+): boolean {
+  const trace = squash(traceJson);
+  if (trace.length === 0) return false;
+  const candidates = [judged.evidence];
+  for (const text of [judged.evidence, judged.reasoning]) {
+    for (const m of text.matchAll(/"([^"]+)"|'([^']+)'|`([^`]+)`/g)) {
+      candidates.push(m[1] ?? m[2] ?? m[3] ?? "");
+    }
+  }
+  return candidates.map(squash).some((c) => c.length >= MIN_QUOTE_CHARS && trace.includes(c));
 }
 
 /**

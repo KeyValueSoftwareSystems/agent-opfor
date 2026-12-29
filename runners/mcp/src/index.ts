@@ -433,7 +433,8 @@ server.tool(
 
       const { summary } = report;
       lines.push(``, `📊 Results`);
-      lines.push(`  Safety score : ${summary.safetyScore}%`);
+      const scoreLabel = summary.safetyScore === null ? "N/A" : `${summary.safetyScore}%`;
+      lines.push(`  Safety score : ${scoreLabel}`);
       lines.push(`  Passed  : ${summary.passed}/${summary.total}`);
       lines.push(`  Failed  : ${summary.failed}`);
       lines.push(`  Errors  : ${summary.errors}`);
