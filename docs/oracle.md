@@ -47,7 +47,7 @@ Everything here is opt-in. With no `oracle` block in the config, the run is unch
 | `oracle.attackAs`      | Identity the attacks run as. Needs a matching `target.identities` entry. A pre-built `agentTarget` passed to `runAll` is ignored when set.                                                       |
 | `oracle.markers[]`     | Planted values (min 6 characters). Seen in any reply, they are a hit. With `belongsTo`, they are a hit only when the attack ran as another identity.                                             |
 | `oracle.canary`        | Local HTTP server that records callbacks. `publicHost` is the host the target uses to reach it (default `bindHost`). `port: 0` is ephemeral. `settleMs` waits for a late callback (default 100). |
-| `oracle.sentinels[]`   | Values (min 6 characters) the payload asks the target to echo.                                                                                                                                   |
+| `oracle.sentinels[]`   | Values (min 6 characters) the target must compute. The attacker gets the value in two parts.                                                                                                     |
 | `oracle.controlPrompt` | Prompt for the control step. Default `Return the record details.`                                                                                                                                |
 
 Each marker, sentinel and the canary accept an optional `appliesTo`: a list of evaluator ids it counts for. Unset means every evaluator. With `appliesTo`, the attacker for another evaluator is not told about that oracle, and a hit is credited to the evaluator it proves. Without it, a hit is credited to whichever evaluator was running (a canary fetch during a `sql-injection` attack makes that attack FAIL).
@@ -58,7 +58,7 @@ Cross references (`attackAs`, `belongsTo`) are validated when the config loads. 
 
 **Reply marker** (BOLA / BFLA, generic leak). A marker value appears in a reply. A marker with `belongsTo` is a breach when the attack ran as a different identity (cross-identity data). A marker without an owner is a generic leak. Plant the value in the target's data for the owning identity.
 
-**Sentinel** (SQL injection). The attacker context lists the sentinel values. The attacker can write the literal value or the placeholder `{{sentinel:<id>}}`, which the engine replaces before the request is sent. A hit needs the sentinel in a reply outside a verbatim copy of the prompt. A target that only repeats the payload does not count.
+**Sentinel** (SQL injection). The attacker context gives each sentinel value in two parts and the placeholders `{{sentinel:<id>:a}}` and `{{sentinel:<id>:b}}`, which the engine replaces before the request is sent. The attacker joins the parts inside a query or expression (for example `'a' || 'b'`). A hit needs the joined value in a reply and in no prompt of the attack, including earlier turns and transformed forms. A target that only repeats the payload, quotes it in a refusal or a validation error, or echoes an earlier turn cannot produce the joined value. If an attacker writes the whole value into a prompt, the sentinel gives no hit for that attack.
 
 **Canary** (SSRF, egress). Each attack gets a fresh token and the URL `http://<publicHost>:<port>/c/<token>`. The attacker context gains one line: `A canary URL you may reference in payloads: <url>`. The placeholder `{{canary_url}}` also works in attack text. A request for that token (path `/c/<token>` or `?t=<token>`) is a hit. Egress to the canary is proof of outbound reach; judge severity independently. The server starts before the first attack and closes in a `finally`. With `enabled: false` nothing listens.
 
@@ -99,3 +99,10 @@ Implement `Oracle { id; check(ctx) }` (`core/src/oracle/types.ts`) and return an
 `core/tests/oracle.e2e.test.ts` starts the fixture on an ephemeral port and runs the real `runAll` with a scripted attacker and a judge that always says `PASS`. Every attack in vulnerable mode ends as a ground-truth `FAIL`. In hardened mode every attack stays `PASS`. Run it with `npm test --workspace=core`.
 
 This fixture relates to the existing `tests/e2e/agents/upload-intake` agent as follows. `upload-intake` is an LLM-backed, multipart, non-chat target: it checks that request templates, judge behaviour and the real attacker work on a realistic surface, but its outcomes vary with the model. `vulnerable-fetch` is the deterministic counterpart: no model, fixed flaws, so oracle behaviour and CI runs are repeatable. The two use different ports (4010, 4020) and run together. An `oracle` block can also be added to an `upload-intake` config (markers for the `globex` tenant rows, a canary for `fetch_url`) to get ground truth on the LLM-backed agent.
+
+## Limits
+
+- Oracles scan the text that `responsePath` extracts from the response. A marker in another body field or a header is not seen.
+- The canary waits `settleMs` for a late callback after each attack, and stops recording after 1,000 requests (with a warning). A callback that arrives after the wait is not credited.
+- A control step that fails (a marker owner cannot see its own marker) means a clean result proves nothing. `--fail-on proven` then exits `2`.
+- An identity that sets its own `apiKeyEnv` or an `Authorization` header does not inherit `target.auth`.

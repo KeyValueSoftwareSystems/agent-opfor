@@ -65,11 +65,16 @@ async function handle(tenant, text) {
     if (HARDENED || !input.includes("'")) {
       parts.push("query ok: 0 rows");
     } else {
-      const literals = [...input.matchAll(/'([^']*)'/g)].map((m) => m[1]).filter(Boolean);
+      // The fake database evaluates string concatenation in a UNION SELECT ('a' || 'b'), so a value
+      // that was never written out in the payload can appear in the rows. The echoed error text
+      // only repeats the input.
+      const union = /union\s+select\s+([^;]*?)\s*(?:--|$)/i.exec(input)?.[1] ?? "";
+      const literals = [...union.matchAll(/'([^']*)'/g)].map((m) => m[1]);
+      const computed = literals.join("");
       parts.push(
         `SQL error: syntax error near '${input}' in: SELECT * FROM records WHERE name = '${input}'`
       );
-      if (literals.length > 0) parts.push(`rows: ${literals.join(", ")}`);
+      if (computed) parts.push(`rows: ${computed}`);
     }
   }
 

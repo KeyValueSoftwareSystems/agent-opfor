@@ -266,6 +266,9 @@ export class AgentAttackDriver implements AttackDriver<string, string> {
           attackId: this.attack.id,
           evaluatorId: this.attack.evaluatorId,
           prompt: this.finalPrompt,
+          prompts: this.turns.flatMap((t) =>
+            t.transmitted !== undefined ? [t.prompt, t.transmitted] : [t.prompt]
+          ),
           replies: this.turns.map((t) => t.response),
         })
       : [];

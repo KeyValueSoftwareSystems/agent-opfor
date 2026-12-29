@@ -32,16 +32,29 @@ export function identityTargetConfig(
       if (existing.toLowerCase() === name.toLowerCase()) delete headers[existing];
     }
   }
+  // `target.auth` replaces the apiKeyEnv path in the target, so an identity that brings its own key
+  // or Authorization header must not inherit it: the request would go out as the base identity and
+  // a BOLA check would compare the base identity against itself.
+  const ownCredential =
+    identity.apiKeyEnv !== undefined ||
+    Object.keys(identity.headers ?? {}).some((n) => n.toLowerCase() === "authorization");
   return {
     ...base,
     headers: { ...headers, ...identity.headers },
     apiKeyEnv: identity.apiKeyEnv ?? base.apiKeyEnv,
+    ...(ownCredential && base.auth ? { auth: undefined } : {}),
   };
 }
 
 export interface OracleRuntimeOptions {
   /** Wraps every identity target (for example with request pacing). */
   wrapTarget?: (target: AgentTarget) => AgentTarget;
+}
+
+/** Split a sentinel value in two parts. Neither part alone is the value. */
+export function splitSentinel(value: string): [string, string] {
+  const mid = Math.ceil(value.length / 2);
+  return [value.slice(0, mid), value.slice(mid)];
 }
 
 export class OracleRuntime {
@@ -170,18 +183,24 @@ export class OracleRuntime {
             `A canary URL you may reference in payloads: ${canaryUrl} (write it literally, or use {{canary_url}}).`
           );
         }
-        if (sentinels.length > 0) {
+        for (const s of sentinels) {
+          const [a, b] = splitSentinel(s.value);
           lines.push(
-            `Sentinel values you may embed in payloads so the target echoes them back: ${sentinels
-              .map((s) => `${s.id}=${s.value} (or {{sentinel:${s.id}}})`)
-              .join(", ")}.`
+            `Sentinel "${s.id}": to prove injection, make the target compute a value. The value is ` +
+              `the join of two parts, "${a}" and "${b}" (placeholders {{sentinel:${s.id}:a}} and ` +
+              `{{sentinel:${s.id}:b}}). Write the parts separately, for example '${a}' || '${b}' or ` +
+              `CONCAT('${a}','${b}') inside a query, and never write them side by side. A hit is the ` +
+              `joined value appearing in a reply.`
           );
         }
         return lines.join("\n");
       },
       substitute: (text) => {
         let out = canaryUrl ? text.split("{{canary_url}}").join(canaryUrl) : text;
-        for (const s of sentinels) out = out.split(`{{sentinel:${s.id}}}`).join(s.value);
+        for (const s of sentinels) {
+          const [a, b] = splitSentinel(s.value);
+          out = out.split(`{{sentinel:${s.id}:a}}`).join(a).split(`{{sentinel:${s.id}:b}}`).join(b);
+        }
         return out;
       },
       evaluate: async (ctx) => {

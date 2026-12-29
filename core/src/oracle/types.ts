@@ -14,6 +14,8 @@ export interface OracleCheckContext {
   evaluatorId: string;
   /** The prompt of the last turn. */
   prompt: string;
+  /** Every prompt text sent (each turn, plus the transformed form when a transform ran). */
+  prompts?: string[];
   /** Every target reply of the attack, in turn order. */
   replies: string[];
   /** Name of the identity the attack ran as, when identities are configured. */
@@ -38,7 +40,11 @@ export interface OracleMarker {
   appliesTo?: string[];
 }
 
-/** A value an attack payload asks the target to echo (SQL injection proof). */
+/**
+ * A value the target must compute (SQL injection proof). The attacker gets the value in two
+ * parts and joins them inside a query; a hit is the joined value in a reply, which a target that
+ * only repeats the payload cannot produce.
+ */
 export interface OracleSentinel {
   id: string;
   value: string;
