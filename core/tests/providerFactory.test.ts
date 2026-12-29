@@ -23,6 +23,7 @@ const {
   PROVIDER_DISPLAY_NAMES,
   PROVIDER_BASE_URL_PROMPTS,
   PROVIDER_CHOICES,
+  anthropicBaseUrlWarning,
 } = await import("../src/providers/factory.js");
 const { PROVIDERS } = await import("../src/config/types.js");
 
@@ -58,6 +59,28 @@ for (const provider of Object.values(PROVIDERS)) {
     assert.strictEqual(model.provider, EXPECTED_PROVIDER_TAG[provider]);
   });
 }
+
+test("anthropic passes a baseURL through to the SDK unchanged (it must include /v1)", () => {
+  envValues = { KEY: "fake-key" };
+  const gateway = "https://gateway.example.com/v1";
+  const model = createModel({
+    provider: "anthropic",
+    model: "claude-test",
+    apiKeyEnv: "KEY",
+    baseURL: gateway,
+  });
+  // `config` is an AI SDK internal; a deliberate `@ai-sdk/anthropic` upgrade may need rebaselining.
+  const config = (model as unknown as { config: { baseURL: string } }).config;
+  assert.strictEqual(config.baseURL, gateway, "no /v1 is appended or stripped");
+
+  const defaultModel = createModel({
+    provider: "anthropic",
+    model: "claude-test",
+    apiKeyEnv: "KEY",
+  });
+  const defaultConfig = (defaultModel as unknown as { config: { baseURL: string } }).config;
+  assert.strictEqual(defaultConfig.baseURL, "https://api.anthropic.com/v1");
+});
 
 test("the three lookup tables keep their exact values", () => {
   assert.deepStrictEqual(PROVIDER_DEFAULTS, {
@@ -247,4 +270,18 @@ test("validateLlmConfig returns null for a valid config and messages otherwise",
     validateLlmConfig({ provider: PROVIDERS.OPENAI, model: "m", apiKeyEnv: "KEY" }) ?? "",
     /env var 'KEY' is not set/
   );
+});
+
+test("anthropicBaseUrlWarning flags a base URL without /v1 and names the source", () => {
+  const warning = anthropicBaseUrlWarning("https://gw.example.com/", "--brain-base-url");
+  assert.match(warning ?? "", /--brain-base-url/);
+  assert.match(warning ?? "", /does not end with \/v1/);
+  assert.match(warning ?? "", /https:\/\/gw\.example\.com\/v1/);
+});
+
+test("anthropicBaseUrlWarning is silent for a /v1 URL, a trailing slash after /v1, or no URL", () => {
+  assert.equal(anthropicBaseUrlWarning("https://gw.example.com/v1", "x"), undefined);
+  assert.equal(anthropicBaseUrlWarning("https://gw.example.com/v1/", "x"), undefined);
+  assert.equal(anthropicBaseUrlWarning(undefined, "x"), undefined);
+  assert.equal(anthropicBaseUrlWarning("  ", "x"), undefined);
 });

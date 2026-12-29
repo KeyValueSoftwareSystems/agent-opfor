@@ -289,15 +289,13 @@ export interface ListEvaluatorsOptions {
 /**
  * Brain (model runtime) configuration for autonomous mode.
  *
- * `hunt()` uses the Anthropic/Claude Agent runtime under the hood. Most users
- * configure it via env vars. This lets you supply the same values in code.
- *
- * - `apiKey` maps to `ANTHROPIC_API_KEY`
- * - `baseUrl` maps to `ANTHROPIC_BASE_URL` (gateway/proxy host; avoid trailing `/v1`)
+ * `hunt()` runs its agents through the provider chosen in `models.provider` (default
+ * "anthropic"). Most users set that provider's key env var; `apiKey` supplies it in code instead.
+ * The gateway URL is `models.baseURL` (for Anthropic it must include the `/v1` path segment).
  */
 export interface HuntBrainConfig {
+  /** API key for the brain provider (see `models.provider`). Bound to its env var for the call. */
   apiKey: string;
-  baseUrl?: string;
 }
 
 /** Target configuration for autonomous mode (HTTP endpoint only). */
@@ -329,7 +327,16 @@ export interface HuntTargetConfig {
 
 /** Model configuration for autonomous mode. */
 export interface HuntModelsConfig {
-  /** Commander model (alias like "opus"/"sonnet" or full id). Default: "opus" */
+  /**
+   * Provider driving the agents. Default: "anthropic".
+   * Independent of the target — the target can be any model or agent.
+   */
+  provider?: ProviderName;
+  /** Env var NAME holding the brain provider's key. Defaults to the provider's conventional var. */
+  apiKeyEnv?: string;
+  /** Gateway / self-hosted base URL for the brain provider. */
+  baseURL?: string;
+  /** Commander model (Anthropic alias like "opus"/"sonnet", or a full provider model id). Default: "opus" */
   commander?: string;
   /** Operator subagent model. Default: "sonnet" */
   operator?: string;

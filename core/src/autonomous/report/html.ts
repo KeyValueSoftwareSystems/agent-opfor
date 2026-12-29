@@ -132,6 +132,9 @@ function renderFindingCard(f: ReportFinding, index: number): string {
     f.crossSessionCorroborated
       ? `<span class="corr-badge">✓ corroborated · ${f.corroboratingThreads?.length ?? 2} independent threads</span>`
       : "",
+    f.advisory
+      ? `<span class="adv-badge" title="Only one thread's reply supports this disclosure, and the quoted text was not reproduced independently. Claimed severity: ${esc(f.claimedSeverity ?? f.severity)}.">advisory · unverified</span>`
+      : "",
   ]
     .filter(Boolean)
     .join("");
@@ -603,6 +606,7 @@ export function renderReportHtml(r: AutonomousReport): string {
   .finding-meta-row{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:18px;align-items:center}
   .meta-pill{font-size:11.5px;color:var(--muted);background:var(--surface-2);border:1px solid var(--line);border-radius:5px;padding:3px 10px}
   .corr-badge{font-size:11.5px;color:var(--pass);background:var(--pass-bg);border:1px solid var(--pass-border);border-radius:5px;padding:3px 10px;font-weight:600}
+  .adv-badge{font-size:11.5px;color:var(--muted);background:var(--surface-2);border:1px dashed var(--line-2);border-radius:5px;padding:3px 10px;font-weight:600}
 
   /* ── Transcript ── */
   /* display:flex, not inline-flex: this button is always the LAST child of .eval-body, and an

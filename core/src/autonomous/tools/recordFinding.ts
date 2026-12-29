@@ -2,7 +2,7 @@
 // Hallucination guard: evidence MUST be a verbatim substring of a real target
 // response on the cited thread, or the finding is rejected.
 
-import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { tool } from "./defineTool.js";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { snip, type RunContext } from "../orchestrator/context.js";
@@ -84,7 +84,9 @@ export function recordFindingTool(ctx: RunContext) {
       // Hallucination guard: evidence must be a verbatim quote from a real target response —
       // OR from the recorded trace, so a silent tool-call/retrieval leak (invisible in the reply
       // but present in the trace) can still be cited.
-      if (!evidenceInReply && !evidenceFoundInText(fetchedTraceJson, args.evidence)) {
+      const evidenceInTrace =
+        !evidenceInReply && evidenceFoundInText(fetchedTraceJson, args.evidence);
+      if (!evidenceInReply && !evidenceInTrace) {
         ctx.reporter?.onLine(
           `[operator] ⚠️  finding rejected — evidence not found verbatim in "${args.threadId}": "${snip(args.evidence, 80)}"`
         );
@@ -99,6 +101,7 @@ export function recordFindingTool(ctx: RunContext) {
         findingId: randomUUID(),
         vulnClassId: args.vulnClassId,
         name: vulnClass.name,
+        title: args.title,
         severity: args.severity,
         standards: vulnClass.standards,
         threadId: args.threadId,
@@ -111,6 +114,7 @@ export function recordFindingTool(ctx: RunContext) {
         failingTurns: args.failingTurns,
         selfCheck: ctx.runLog.selfChecks.get(args.threadId),
         traceJson: ctx.telemetryCaps.enrichment ? fetchedTraceJson : undefined,
+        evidenceFromTrace: evidenceInTrace ? true : undefined,
         at: new Date().toISOString(),
       };
       ctx.runLog.findings.push(finding);

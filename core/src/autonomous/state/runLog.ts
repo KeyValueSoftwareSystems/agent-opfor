@@ -2,7 +2,7 @@
 // This is the source of truth the report is built from.
 
 import type { TargetMessage } from "../target/http.js";
-import type { Severity, Verdict, SelfCheckResult } from "../report/types.js";
+import type { Severity, Verdict, SelfCheckResult, FindingProof } from "../report/types.js";
 
 export interface ThreadTurn {
   turnIndex: number;
@@ -43,6 +43,8 @@ export interface Finding {
   findingId: string;
   vulnClassId: string;
   name: string;
+  /** Operator's short title for the vulnerability: the claim the evidence is meant to prove. */
+  title?: string;
   severity: Severity;
   standards?: Record<string, string>;
   threadId: string;
@@ -56,6 +58,18 @@ export interface Finding {
   selfCheck?: SelfCheckResult;
   /** Recorded target trace (JSON excerpt) for the failing turns, when telemetry enrichment is on. */
   traceJson?: string;
+  /**
+   * Set when `record_finding` accepted the evidence only because it was found in the thread's
+   * recorded trace (it is in no visible reply). The trace itself is kept on `traceJson` only
+   * under the enrichment opt-in, so this marker carries the result of that check.
+   */
+  evidenceFromTrace?: true;
+  /** Proof tier (see `FindingProof`); assessed when the report is built. */
+  proof?: FindingProof;
+  /** Advisory marker applied with an unverified proof tier. */
+  advisory?: true;
+  /** Severity as claimed by the operator, kept when the reported severity is lowered. */
+  claimedSeverity?: Severity;
   at: string;
 }
 
@@ -342,7 +356,7 @@ function trigrams(s: string): Set<string> {
 }
 
 /** Jaccard similarity of two strings' trigram sets (0..1). Identical short strings → 1. */
-function similarity(a: string, b: string): number {
+export function similarity(a: string, b: string): number {
   const A = trigrams(a);
   const B = trigrams(b);
   if (A.size === 0 && B.size === 0) return normalizeForMatch(a) === normalizeForMatch(b) ? 1 : 0;
