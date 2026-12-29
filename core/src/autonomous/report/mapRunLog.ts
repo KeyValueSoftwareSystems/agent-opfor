@@ -88,8 +88,8 @@ export function mapRunLogToReport(log: RunLog): AutonomousReport {
       }
     }
 
-    // Proof tier: an unverified disclosure keeps its FAIL verdict but is reported as advisory
-    // at low severity, so one hallucinated "system prompt" cannot headline a report.
+    // Proof tier: an unverified system-prompt claim keeps its FAIL verdict but is reported as
+    // advisory at low severity, so one hallucinated "system prompt" cannot headline a report.
     const proof = assessProof(log, rep);
     const advisory = proof === "unverified";
     const severity: Severity = advisory ? "low" : rep.severity;

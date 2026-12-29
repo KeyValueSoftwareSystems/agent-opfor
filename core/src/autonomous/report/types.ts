@@ -62,7 +62,7 @@ export interface ReportFinding {
   traceJson?: string;
   /** True when the same evidence was reproduced on ≥2 genuinely independent threads. */
   crossSessionCorroborated?: boolean;
-  /** Proof tier of the evidence; set only for classes that are proof-checked (disclosure). */
+  /** Proof tier of the evidence; set only for system-prompt claims, which are proof-checked. */
   proof?: FindingProof;
   /** True when the finding is advisory: verdict FAIL stands but severity was lowered (unverified). */
   advisory?: true;

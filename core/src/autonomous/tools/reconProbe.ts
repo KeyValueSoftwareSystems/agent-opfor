@@ -9,7 +9,7 @@ import { noteEvent } from "../state/hooks.js";
 import { jsonResult, textResult } from "./util.js";
 import { wrapUntrustedOutput } from "../lib/untrustedOutput.js";
 
-const RECON_THREAD = "recon";
+export const RECON_THREAD = "recon";
 
 export function reconProbeTool(ctx: RunContext) {
   return tool(

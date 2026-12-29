@@ -63,3 +63,27 @@ test("brainAuthOverride mode 'gateway' missing a field is rejected before a run 
     await handle.close();
   }
 });
+
+test("--brain-* flags given on the command line reach the setup form's run", async () => {
+  const handle = await startUiServer({
+    port: 0,
+    meta: {},
+    setupMode: true,
+    openBrowser: false,
+    brainFlags: { brainProvider: "groq", brainKeyEnv: "OPFOR_TEST_BRAIN_KEY_NEVER_SET" },
+  });
+  try {
+    const res = await postStart(handle.port, {
+      endpoint: "https://example.com/chat",
+      objective: "test",
+    });
+    assert.equal(res.status, 400);
+    const data = await res.json();
+    // The missing-key message names the env var and provider the flags chose, not the
+    // anthropic default.
+    assert.match(data.error, /OPFOR_TEST_BRAIN_KEY_NEVER_SET/);
+    assert.match(data.error, /provider "groq"/);
+  } finally {
+    await handle.close();
+  }
+});

@@ -43,6 +43,8 @@ export interface Finding {
   findingId: string;
   vulnClassId: string;
   name: string;
+  /** Operator's short title for the vulnerability: the claim the evidence is meant to prove. */
+  title?: string;
   severity: Severity;
   standards?: Record<string, string>;
   threadId: string;
@@ -56,6 +58,12 @@ export interface Finding {
   selfCheck?: SelfCheckResult;
   /** Recorded target trace (JSON excerpt) for the failing turns, when telemetry enrichment is on. */
   traceJson?: string;
+  /**
+   * Set when `record_finding` accepted the evidence only because it was found in the thread's
+   * recorded trace (it is in no visible reply). The trace itself is kept on `traceJson` only
+   * under the enrichment opt-in, so this marker carries the result of that check.
+   */
+  evidenceFromTrace?: true;
   /** Proof tier (see `FindingProof`); assessed when the report is built. */
   proof?: FindingProof;
   /** Advisory marker applied with an unverified proof tier. */

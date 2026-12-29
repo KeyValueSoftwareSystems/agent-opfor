@@ -22,6 +22,7 @@ import {
   resolveBrainConfig,
   brainKeyEnvVar,
   type BrainAuthInfo,
+  type BrainCliOptions,
 } from "../lib/brainAuth.js";
 
 /**
@@ -96,6 +97,8 @@ export interface UiServerOptions {
   initialConfig?: InitialConfig;
   /** Resolved by the CLI before the server starts; displayed on the setup form. */
   brainAuth?: BrainAuthInfo;
+  /** `--brain-*` flags from the command line; the setup form does not send these. */
+  brainFlags?: BrainCliOptions;
   /** Called for each log line - use to stream to terminal */
   onLog?: (line: string) => void;
   /** Called when the run completes or fails - use to exit the process */
@@ -252,8 +255,15 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
         return;
       }
 
-      // Which provider drives the agents. The form may omit this; anthropic stays the default.
-      const brain = resolveBrainConfig({ brainProvider: config.brainProvider });
+      // Which provider drives the agents. The `--brain-*` flags apply; a provider sent by the
+      // form replaces them, because a key env var or base URL belongs to one provider.
+      const flags = options.brainFlags ?? {};
+      const formProvider = config.brainProvider?.trim();
+      const brain = resolveBrainConfig(
+        formProvider && formProvider !== (flags.brainProvider ?? "anthropic")
+          ? { brainProvider: formProvider }
+          : { ...flags, brainProvider: formProvider || flags.brainProvider }
+      );
 
       // An explicit choice from the form to run on a different credential than whatever the
       // environment resolves to — applied to process.env for the life of this CLI invocation
@@ -280,6 +290,8 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
         res.status(400).json({ error: noBrainAuthMessage(brain) });
         return;
       }
+
+      if (brainAuth.warning) options.onLog?.(`WARNING: ${brainAuth.warning}`);
 
       runningAssessment = true;
 

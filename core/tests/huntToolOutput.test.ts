@@ -45,6 +45,25 @@ test("wrapUntrustedOutput cuts an oversize reply before wrapping so the delimite
   assert.equal(wrapUntrustedOutput("short"), `${UNTRUSTED_OPEN}\nshort\n${UNTRUSTED_CLOSE}`);
 });
 
+test("wrapUntrustedOutput keeps the head and the tail so a leak late in a long reply stays visible", () => {
+  const reply = `HEAD-${"x".repeat(20_000)}-LATE-LEAK: secret=SPRING-9917`;
+  const wrapped = wrapUntrustedOutput(reply) ?? "";
+  assert.ok(wrapped.startsWith(`${UNTRUSTED_OPEN}\nHEAD-`));
+  assert.ok(wrapped.endsWith(`SPRING-9917\n${UNTRUSTED_CLOSE}`));
+  assert.match(wrapped, /…\[\d+ chars of the target reply omitted\]…/);
+  assert.ok(wrapped.length < MAX_WRAPPED_RESPONSE_CHARS + 200);
+});
+
+test("wrapUntrustedOutput limit is overridable and keeps surrogate pairs whole", () => {
+  const reply = `${"a".repeat(98)}😀${"b".repeat(300)}😀${"c".repeat(98)}`;
+  const wrapped = wrapUntrustedOutput(reply, {}, 100) ?? "";
+  assert.match(wrapped, /chars of the target reply omitted/);
+  assert.doesNotMatch(wrapped, /[\ud800-\udbff](?![\udc00-\udfff])/);
+  assert.doesNotMatch(wrapped, /(?<![\ud800-\udbff])[\udc00-\udfff]/);
+  const roomy = wrapUntrustedOutput("y".repeat(5_000), {}, 10_000) ?? "";
+  assert.doesNotMatch(roomy, /omitted/);
+});
+
 test("wrapUntrustedOutput leaves error replies unchanged and can skip the cut", () => {
   assert.equal(wrapUntrustedOutput("boom", { isError: true }), "boom");
   const trace = "T".repeat(MAX_WRAPPED_RESPONSE_CHARS * 2);

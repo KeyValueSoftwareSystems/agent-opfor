@@ -5,6 +5,7 @@ import {
   noBrainAuthMessage,
   resolveBrainConfig,
   brainKeyEnvVar,
+  brainBaseUrlWarning,
 } from "../src/lib/brainAuth.js";
 
 /**
@@ -109,4 +110,42 @@ test("noBrainAuthMessage names the env var to set and the alternatives", () => {
   const message = noBrainAuthMessage(brain);
   assert.match(message, /GROQ_API_KEY/);
   assert.match(message, /--brain-provider/);
+});
+
+test("an anthropic brain whose base URL lacks /v1 gets an actionable warning", () => {
+  withBrainEnv({ ANTHROPIC_API_KEY: "sk-ant-test" }, () => {
+    const brain = resolveBrainConfig({ brainBaseUrl: "https://gateway.example.com/" });
+    const result = resolveBrainAuth(brain);
+    assert.match(result?.warning ?? "", /--brain-base-url/);
+    assert.match(result?.warning ?? "", /https:\/\/gateway\.example\.com\/v1/);
+    assert.equal(brain.baseURL, "https://gateway.example.com/", "the URL is not rewritten");
+  });
+});
+
+test("an anthropic base URL that ends in /v1 gives no warning", () => {
+  withBrainEnv({ ANTHROPIC_API_KEY: "sk-ant-test" }, () => {
+    const brain = resolveBrainConfig({ brainBaseUrl: "https://gateway.example.com/v1/" });
+    assert.equal(resolveBrainAuth(brain)?.warning, undefined);
+  });
+});
+
+test("ANTHROPIC_BASE_URL from the environment is checked when no base URL flag is set", () => {
+  const prior = process.env.ANTHROPIC_BASE_URL;
+  try {
+    process.env.ANTHROPIC_BASE_URL = "https://gateway.example.com";
+    assert.match(brainBaseUrlWarning(resolveBrainConfig({})) ?? "", /ANTHROPIC_BASE_URL/);
+    process.env.ANTHROPIC_BASE_URL = "https://gateway.example.com/v1";
+    assert.equal(brainBaseUrlWarning(resolveBrainConfig({})), undefined);
+  } finally {
+    if (prior === undefined) delete process.env.ANTHROPIC_BASE_URL;
+    else process.env.ANTHROPIC_BASE_URL = prior;
+  }
+});
+
+test("the base URL warning applies to the anthropic provider only", () => {
+  const brain = resolveBrainConfig({
+    brainProvider: "openai-compatible",
+    brainBaseUrl: "https://gateway.example.com",
+  });
+  assert.equal(brainBaseUrlWarning(brain), undefined);
 });

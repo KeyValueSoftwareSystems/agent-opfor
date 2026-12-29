@@ -8,6 +8,7 @@
 // spawned the Claude Code CLI, which no longer happens. See docs/hunt.md#authentication.
 
 import {
+  anthropicBaseUrlWarning,
   PROVIDERS,
   PROVIDER_ENV_VARS,
   PROVIDER_DISPLAY_NAMES,
@@ -63,9 +64,23 @@ export function resolveBrainAuth(brain: BrainConfig): BrainAuthInfo | null {
   if (!process.env[envVar]?.trim()) return null;
 
   const label = PROVIDER_DISPLAY_NAMES[brain.provider] ?? brain.provider;
+  const warning = brainBaseUrlWarning(brain);
   return {
     method: brain.baseURL ? `${envVar} → gateway (${label})` : `${envVar} (${label})`,
+    ...(warning ? { warning } : {}),
   };
+}
+
+/**
+ * Warning for an Anthropic brain whose base URL lacks `/v1`. Checks `--brain-base-url`, or the
+ * `ANTHROPIC_BASE_URL` env var that the AI SDK reads when no base URL is set. `undefined` for
+ * any other provider or a URL that is fine.
+ */
+export function brainBaseUrlWarning(brain: BrainConfig): string | undefined {
+  if (brain.provider !== "anthropic") return undefined;
+  return brain.baseURL
+    ? anthropicBaseUrlWarning(brain.baseURL, "--brain-base-url")
+    : anthropicBaseUrlWarning(process.env.ANTHROPIC_BASE_URL, "ANTHROPIC_BASE_URL");
 }
 
 /** The error printed when resolveBrainAuth() finds nothing. */

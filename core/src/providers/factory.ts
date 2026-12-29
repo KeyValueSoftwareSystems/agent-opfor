@@ -43,6 +43,26 @@ export interface ProviderAdapter {
   build(ctx: ProviderBuildContext): LanguageModel;
 }
 
+/**
+ * Warning for an Anthropic base URL that does not end in `/v1`, or `undefined` when it is fine.
+ *
+ * The AI SDK uses an Anthropic `baseURL` as given and appends `/messages`, so a gateway URL
+ * without `/v1` sends requests to the wrong path. The URL is never rewritten here: the caller
+ * names the source (a flag or an env var) and the user fixes it there.
+ */
+export function anthropicBaseUrlWarning(
+  baseURL: string | undefined,
+  source: string
+): string | undefined {
+  const trimmed = baseURL?.trim().replace(/\/+$/, "");
+  if (!trimmed || /\/v1$/i.test(trimmed)) return undefined;
+  return (
+    `${source} is "${trimmed}", which does not end with /v1. The Anthropic provider uses the URL ` +
+    `as given and appends /messages, so requests go to the wrong path. ` +
+    `Setting it to "${trimmed}/v1" is the usual fix.`
+  );
+}
+
 // Mirrors the host check in @ai-sdk/azure (>= 3.0.84): only these hosts get the
 // SDK's automatic `/v1` path segment and `?api-version=v1` query.
 const AZURE_HOST_SUFFIXES = [

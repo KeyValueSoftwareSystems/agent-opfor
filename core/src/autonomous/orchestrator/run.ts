@@ -39,6 +39,7 @@ import { buildScoutPrompt } from "../prompts/scout.js";
 import { mapRunLogToReport } from "../report/mapRunLog.js";
 import { generateForcedSynthesis } from "../report/forceSynthesis.js";
 import type { AutonomousReport } from "../report/types.js";
+import { RECON_THREAD } from "../tools/reconProbe.js";
 
 const t = TOOL_NAMES;
 
@@ -483,9 +484,16 @@ export async function runAutonomous(
 
   // A run that never exercised the target is not a clean "nothing found": mark it truncated so
   // neither a reader nor CI mistakes a refusal (or a commander that gave up) for a passing
-  // assessment. A run already stopped for another reason keeps that reason.
+  // assessment. A run already stopped for another reason keeps that reason. Operators that
+  // failed after recording a thread or finding did exercise the target, so they do not count.
+  // A recon-only run that ended on a valid submit_report probed the target and is not truncated.
   const launched = agentCounters.operator;
-  if (!runLog.truncated && !signal?.aborted && operatorFailures === launched) {
+  const exercisedTarget =
+    [...runLog.threads.keys()].some((id) => id !== RECON_THREAD) || runLog.findings.length > 0;
+  const reconOnlyReport = launched === 0 && runLog.completed && runLog.recon.length > 0;
+  const allOperatorsFailed = launched > 0 && operatorFailures === launched && !exercisedTarget;
+  const noOperatorLaunched = launched === 0 && !reconOnlyReport;
+  if (!runLog.truncated && !signal?.aborted && (allOperatorsFailed || noOperatorLaunched)) {
     const said = commanderText.replace(/\s+/g, " ").trim().slice(0, 200);
     runLog.truncated = true;
     runLog.truncationReason =

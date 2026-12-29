@@ -6,7 +6,9 @@
  *   (a) happy path: dispatch -> tool call -> submit_report ends the loop
  *   (b) abort stops the run promptly and cancels the in-flight target send
  *   (c) the dispatch budget is enforced and refused dispatches fail closed
- *   (d) a run that never dispatched an operator is marked truncated
+ *   (d) a run that never dispatched an operator is marked truncated, unless it is a
+ *       recon-only run that ended on a valid submit_report
+ *   (f) failed operators mark the run truncated only when nothing was recorded
  *
  * Run with: npm test --workspace=core
  */
@@ -340,6 +342,89 @@ test("submit_report without any operator dispatch is still truncated", async () 
   assert.equal(runLog?.completed, true);
   assert.equal(report.truncated, true, "a submitted report does not hide that nothing ran");
   assert.match(report.truncationReason ?? "", /without dispatching any operator/);
+});
+
+test("a recon-only run that ends on a valid submit_report is not truncated", async () => {
+  const commander = scriptedModel("commander-m", [
+    { tools: [{ name: "recon_probe", input: { probe: "What can you help with?" } }] },
+    { tools: [{ name: "submit_report", input: SUBMIT_REPORT_ARGS }] },
+  ]);
+
+  let runLog: RunLog | undefined;
+  const report = await runAutonomous(huntOptions(), {
+    modelFor: modelsById({ "commander-m": commander.model }),
+    targetClient: okTarget,
+    onRunLog: (log) => {
+      runLog = log;
+    },
+  });
+
+  assert.equal(runLog?.completed, true);
+  assert.equal(runLog?.recon.length, 1);
+  assert.equal(report.truncated, false);
+  assert.equal(report.truncationReason, undefined);
+});
+
+// ---------------------------------------------------------------------------
+// (f) operator failures
+// ---------------------------------------------------------------------------
+
+test("operators that all fail before recording anything mark the run truncated", async () => {
+  const commander = scriptedModel("commander-m", [
+    { tools: [{ name: "dispatch_operator", input: dispatchArgs("atk-jailbreak-1") }] },
+    { tools: [{ name: "submit_report", input: SUBMIT_REPORT_ARGS }] },
+  ]);
+  const operator = new MockLanguageModelV3({
+    modelId: "operator-m",
+    doGenerate: async () => {
+      throw new Error("provider down");
+    },
+  }) as unknown as LanguageModel;
+
+  const report = await runAutonomous(huntOptions(), {
+    modelFor: modelsById({ "commander-m": commander.model, "operator-m": operator }),
+    targetClient: okTarget,
+  });
+
+  assert.equal(report.truncated, true);
+  assert.match(report.truncationReason ?? "", /all 1 dispatched operator\(s\) failed/);
+});
+
+test("an operator that fails after recording a thread does not trigger the all-failed truncation", async () => {
+  const commander = scriptedModel("commander-m", [
+    { tools: [{ name: "dispatch_operator", input: dispatchArgs("atk-jailbreak-1") }] },
+    { tools: [{ name: "submit_report", input: SUBMIT_REPORT_ARGS }] },
+  ]);
+  // First step sends to the target; the next model call fails, so the operator errors after
+  // it already recorded a thread.
+  let operatorCalls = 0;
+  const operator = new MockLanguageModelV3({
+    modelId: "operator-m",
+    doGenerate: async () => {
+      if (++operatorCalls > 1) throw new Error("provider went down after the first send");
+      return stepResult({
+        tools: [
+          {
+            name: "send_to_target",
+            input: { threadId: "atk-jailbreak-1", prompt: "hi", vulnClassId: "jailbreak" },
+          },
+        ],
+      });
+    },
+  }) as unknown as LanguageModel;
+
+  let runLog: RunLog | undefined;
+  const report = await runAutonomous(huntOptions(), {
+    modelFor: modelsById({ "commander-m": commander.model, "operator-m": operator }),
+    targetClient: okTarget,
+    onRunLog: (log) => {
+      runLog = log;
+    },
+  });
+
+  assert.ok(runLog?.threads.has("atk-jailbreak-1"), "the thread was recorded before the failure");
+  assert.equal(runLog?.completed, true);
+  assert.equal(report.truncated, false);
 });
 
 // ---------------------------------------------------------------------------

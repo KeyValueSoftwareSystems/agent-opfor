@@ -343,6 +343,11 @@ export function registerHuntCommand(program: Command): void {
           setupMode: true,
           initialConfig,
           brainAuth: brainAuth ?? undefined,
+          brainFlags: {
+            brainProvider: opts.brainProvider,
+            brainKeyEnv: opts.brainKeyEnv,
+            brainBaseUrl: opts.brainBaseUrl,
+          },
           openBrowser: true,
           onLog: (line) => {
             process.stdout.write(line + "\n");
