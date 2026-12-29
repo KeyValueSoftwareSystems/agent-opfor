@@ -53,7 +53,7 @@ jobs:
       - run: npm run build
 
       - name: Generate SBOM
-        run: npx --yes @cyclonedx/cyclonedx-npm --output-format JSON --output-file sbom.cdx.json
+        run: npx --yes @cyclonedx/cyclonedx-npm@7.0.1 --output-format JSON --output-file sbom.cdx.json
 
       - name: Publish packages with provenance
         if: ${{ vars.OPFOR_NPM_PUBLISH == 'true' }}

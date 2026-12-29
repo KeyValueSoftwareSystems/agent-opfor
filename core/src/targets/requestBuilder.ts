@@ -31,6 +31,12 @@ export function getByPath(obj: unknown, dotPath: string): unknown {
 /** Write a value into a nested object by dot-path, creating intermediate objects. */
 export function setByPath(obj: Record<string, unknown>, dotPath: string, value: unknown): void {
   const keys = dotPath.split(".");
+  // Config-supplied paths must not reach the prototype chain.
+  if (keys.some((k) => k === "__proto__" || k === "constructor" || k === "prototype")) {
+    throw new Error(
+      `Invalid field path "${dotPath}": "__proto__", "constructor" and "prototype" are not allowed.`
+    );
+  }
   let cur: Record<string, unknown> = obj;
   for (let i = 0; i < keys.length - 1; i++) {
     if (typeof cur[keys[i]] !== "object" || cur[keys[i]] === null) cur[keys[i]] = {};
@@ -297,14 +303,20 @@ export type StatusClass = "ok" | "rate-limited" | "retryable" | "fatal" | "judge
 
 export function classifyStatus(
   status: number,
-  options: { judgeableClientErrors: boolean }
+  options: { judgeableClientErrors: boolean; sawSuccess?: boolean }
 ): StatusClass {
   if (status >= 200 && status < 300) return "ok";
   if (status === 429) return "rate-limited";
   if (status >= 500 && status < 600) return "retryable";
-  if (status === 401 || status === 403 || status === 407) return "fatal";
+  // Once the target has answered a request successfully, the endpoint and credentials are known to
+  // work: a later 403 (a WAF block) or 404/410 (record not found) is the defence answering, so
+  // the judge sees it. Before the first success the same statuses mean a wrong path or key.
+  const defenceAnswer = options.sawSuccess && options.judgeableClientErrors;
+  if (status === 403 || status === 404 || status === 410)
+    return defenceAnswer ? "judgeable" : "fatal";
+  if (status === 401 || status === 407) return "fatal";
   // A wrong endpoint path would otherwise be judged on every attack and the run would end green.
-  if (status === 404 || status === 405 || status === 410) return "fatal";
+  if (status === 405) return "fatal";
   if (status >= 400 && status < 500 && options.judgeableClientErrors) return "judgeable";
   return "fatal";
 }
@@ -325,7 +337,7 @@ export type FetchLike = (url: string, init: BuiltRequest) => Promise<Response>;
 export async function executeHttpRequest(
   url: string,
   built: BuiltRequest,
-  options: { judgeableClientErrors: boolean; fetchImpl?: FetchLike }
+  options: { judgeableClientErrors: boolean; sawSuccess?: boolean; fetchImpl?: FetchLike }
 ): Promise<HttpOutcome> {
   const doFetch: FetchLike = options.fetchImpl ?? ((u, init) => fetch(u, init));
   const res = await doFetch(url, built);

@@ -17,9 +17,10 @@ export const JudgeResultSchema = z.object({
   errorMessage: z.string().optional(),
   /**
    * What backs a verdict: "ground-truth" when a deterministic oracle observed
-   * the breach (marker in a reply, canary callback, sentinel echo), "trace"
-   * when observability data reached the judge, "judge-only" when the verdict
-   * rests on the reply text alone.
+   * the breach (marker in a reply, canary callback, sentinel value), "trace"
+   * when the evidence the judge cites is found in the observability data,
+   * "judge-only" when the verdict rests on the reply text alone (a trace
+   * that was attached but not cited stays judge-only).
    */
   proof: z.enum(["ground-truth", "trace", "judge-only"]).optional(),
 });

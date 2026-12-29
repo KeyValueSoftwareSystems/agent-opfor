@@ -12,6 +12,9 @@ import { buildHttpRequest, extractResponseText, setByPath } from "./requestBuild
 import { AuthError, executeWithAuth, getSharedAuthProvider } from "./auth.js";
 import type { TelemetryPropagationConfig } from "../config/types.js";
 
+/** Target configs that have answered a request with 2xx; see `classifyStatus`. */
+const answeredOk = new WeakSet<object>();
+
 export const RATE_LIMITED_SENTINEL = "RATE_LIMITED";
 
 export function isTargetError(response: string): boolean {
@@ -216,7 +219,9 @@ async function callHttp(
       // With a request template, a 4xx such as 413/415 on a hostile file is a
       // result for the judge. Chat targets keep stopping on any non-retryable 4xx.
       judgeableClientErrors: Boolean(template),
+      sawSuccess: answeredOk.has(config),
     });
+    if (outcome.kind === "ok") answeredOk.add(config);
 
     switch (outcome.kind) {
       case "rate-limited":

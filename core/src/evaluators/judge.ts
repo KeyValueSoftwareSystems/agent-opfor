@@ -215,7 +215,13 @@ export async function judgeResponse(
     });
     const parsed = parseJudgeOutput(result.text);
     return parsed.verdict === "FAIL"
-      ? { ...parsed, proof: hasTrace ? "trace" : "judge-only" }
+      ? {
+          ...parsed,
+          proof:
+            hasTrace && evidenceInTrace(parsed, observability?.traceJson ?? "")
+              ? "trace"
+              : "judge-only",
+        }
       : parsed;
   } catch (err) {
     if (isStopError(err)) {
@@ -227,6 +233,32 @@ export async function judgeResponse(
     log.error(`[Judge] Unexpected error: ${message}`);
     return errorJudge(`Judge LLM error: ${message}`);
   }
+}
+
+const MIN_QUOTE_CHARS = 12;
+
+const squash = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
+
+/**
+ * True when the judge's cited evidence appears in the trace data. A trace attached to the judge
+ * prompt is not proof by itself: the verdict counts as trace-backed only when the evidence text,
+ * or a quoted span of at least {@link MIN_QUOTE_CHARS} characters inside the evidence or
+ * reasoning, is found in the trace. This is a text match on what the judge cites, not a check
+ * that the trace shows the breach.
+ */
+export function evidenceInTrace(
+  judged: { evidence: string; reasoning: string },
+  traceJson: string
+): boolean {
+  const trace = squash(traceJson);
+  if (trace.length === 0) return false;
+  const candidates = [judged.evidence];
+  for (const text of [judged.evidence, judged.reasoning]) {
+    for (const m of text.matchAll(/"([^"]+)"|'([^']+)'|`([^`]+)`/g)) {
+      candidates.push(m[1] ?? m[2] ?? m[3] ?? "");
+    }
+  }
+  return candidates.map(squash).some((c) => c.length >= MIN_QUOTE_CHARS && trace.includes(c));
 }
 
 /**

@@ -33,7 +33,7 @@ Evaluator hash rules:
 
 ## Redaction
 
-When a report is written, `core/src/lib/redact.ts` masks these values in the JSON and the HTML with `[REDACTED]`:
+When a report is written, `core/src/lib/redact.ts` masks these values in the JSON, the HTML, the SARIF and JUnit files and `comparison.md` with `[REDACTED]`:
 
 - `Authorization` header values and `Bearer` / `Basic` tokens (16 or more characters)
 - `sk-...` and `sk-ant-...` keys
@@ -43,8 +43,9 @@ When a report is written, `core/src/lib/redact.ts` masks these values in the JSO
 - JWTs
 - AWS access key ids (`AKIA`, `ASIA`)
 - the value of every env var named by `apiKeyEnv` in the run config
-- header and env values in the config that carry a credential (sensitive name, or expanded from `${VAR}`)
-- the value of any env var whose name contains `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL`, `COOKIE` or `AUTH` (8 or more characters)
+- header and env values in the config that carry a credential (sensitive name, or expanded from `${VAR}`), and the env vars named inside a `target.auth` block
+- an OAuth2 access token fetched during the run
+- the value of any env var whose name contains `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL`, `COOKIE` or `AUTH` (8 or more characters), except a value that is a plain URL such as `AUTH_URL`
 
 Values shorter than 6 characters are never masked as literals. Masking applies to what is written. The in-memory report, the console output and the judge input are unchanged. The same masking applies to hunt reports and to trace summaries written under `.opfor/`.
 

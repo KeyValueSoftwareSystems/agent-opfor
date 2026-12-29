@@ -7,6 +7,7 @@
 
 import type { TargetAuthConfig } from "../execute/types.js";
 import { getEnv } from "../lib/env.js";
+import { registerSecrets } from "../lib/redact.js";
 import {
   executeHttpRequest,
   type BuiltRequest,
@@ -128,6 +129,8 @@ function createOAuth2Provider(
     if (typeof accessToken !== "string" || !accessToken) {
       throw new AuthError(`OAuth2 token response from ${where} has no access_token.`);
     }
+    // A fetched token can appear in replies or errors; mask it in reports like a configured key.
+    if (typeof accessToken === "string") registerSecrets([accessToken]);
     const expiresIn = Number(json?.expires_in);
     const ttlS = Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : DEFAULT_TOKEN_TTL_S;
     return {
@@ -223,7 +226,7 @@ export async function executeWithAuth(
   url: string,
   provider: AuthProvider | undefined,
   build: (authHeaders: Record<string, string> | undefined) => BuiltRequest,
-  options: { judgeableClientErrors: boolean; fetchImpl?: FetchLike }
+  options: { judgeableClientErrors: boolean; sawSuccess?: boolean; fetchImpl?: FetchLike }
 ): Promise<HttpOutcome> {
   const first = await executeHttpRequest(
     url,

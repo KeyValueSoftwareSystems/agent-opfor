@@ -15,14 +15,14 @@ An incomplete run (`2`) always wins over findings.
 
 ## `--fail-on <mode>`
 
-| Mode     | FAIL verdicts that exit `1`                                                                                                                                  |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `any`    | Default. Every FAIL verdict.                                                                                                                                 |
-| `proven` | Only FAIL verdicts whose `judge.proof` is `trace` or `ground-truth`. Judge-only FAILs stay in the report but are advisory: they do not change the exit code. |
-| `new`    | Only FAIL verdicts that were not FAIL in the `--baseline` report (a regression gate). Needs `--baseline`; without it the run exits `3`.                      |
-| `none`   | No FAIL verdict. The run still exits `2` or `3` when it is incomplete or misconfigured.                                                                      |
+| Mode     | FAIL verdicts that exit `1`                                                                                                                                                                                                                                                                                                                                                                         |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `any`    | Default. Every FAIL verdict.                                                                                                                                                                                                                                                                                                                                                                        |
+| `proven` | Only FAIL verdicts whose `judge.proof` is `trace` or `ground-truth`. Judge-only FAILs stay in the report but are advisory: they do not change the exit code. Needs an `oracle` block or a `telemetry` provider in the config; without either the run exits `3`, because no FAIL could be proven. The run exits `2` when an oracle control step failed or more than half of the attacks errored.     |
+| `new`    | Only FAIL verdicts that were not FAIL in the `--baseline` report (a regression gate). Needs `--baseline`; without it the run exits `3`. Findings are keyed by evaluator and pattern name. In adaptive mode the attacker generates the attack, so a change in the generated attack can show as new or fixed: treat `new` as advisory there, and use comprehensive mode for a stable regression gate. |
+| `none`   | No FAIL verdict. The run still exits `2` or `3` when it is incomplete or misconfigured.                                                                                                                                                                                                                                                                                                             |
 
-A `judge.proof` of `judge-only` (or no `proof`) means the verdict rests on the judge's reading of the reply text alone. `trace` means observability data backed the verdict. `ground-truth` means a fixture or oracle confirmed it. Under `proven` or `none`, the console prints how many FAIL verdicts were advisory. The report itself is unchanged.
+A `judge.proof` of `judge-only` (or no `proof`) means the verdict rests on the judge's reading of the reply text alone. `trace` means the evidence the judge cites is found in the observability data (a text match on the cited evidence or a quoted span of 12 or more characters; an attached trace that is not cited stays `judge-only`). `ground-truth` means a fixture or oracle confirmed it. Under `proven` or `none`, the console prints how many FAIL verdicts were advisory. The report itself is unchanged.
 
 An unknown mode exits `3` and lists the valid values.
 
@@ -32,7 +32,7 @@ An unknown mode exits `3` and lists the valid values.
 
 ## Extra report formats
 
-`--format sarif,junit` writes `opfor.sarif` (SARIF 2.1.0) and `opfor-junit.xml` into the report folder, next to the HTML and JSON reports. An unknown format exits `3`.
+`--format sarif,junit` writes `opfor.sarif` (SARIF 2.1.0) and `opfor-junit.xml` into the report folder, next to the HTML and JSON reports. Both files get the same redaction and owner-only mode as the JSON report. A judge-only FAIL is a SARIF `warning` at most, whatever the evaluator severity. An unknown format exits `3`.
 
 ## External evaluators
 
@@ -69,7 +69,7 @@ Add an optional `environment` label to the config:
 
 Valid values: `test`, `staging`, `production`. The label is recorded in the JSON report as `environment: { "label": "staging" }`.
 
-A config labelled `production` is refused (exit `3`) unless the run passes `--allow-production <name>`. The name is recorded as `environment.signer` in the JSON report.
+A config labelled `production` is refused (exit `3`) unless the run passes `--allow-production <name>`. The name is free text, recorded as `environment.approvedBy`; it records who approved the run and is not an identity check. in the JSON report.
 
 ```bash
 opfor run --config opfor.config.json --ci --allow-production "Ada Lovelace"

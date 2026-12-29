@@ -1,6 +1,7 @@
-import { writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { UnifiedRunReport } from "../execute/types.js";
+import { redactDeep, knownSecrets } from "../lib/redact.js";
+import { mkdirPrivate, writePrivateFile } from "../lib/secureFs.js";
 import { toJunit } from "./junit.js";
 import { toSarif, type SarifOptions } from "./sarif.js";
 
@@ -23,16 +24,19 @@ export async function writeExtraFormats(
   formats: ExtraReportFormat[],
   sarifOptions: SarifOptions = {}
 ): Promise<Partial<Record<ExtraReportFormat, string>>> {
-  await mkdir(dir, { recursive: true });
+  await mkdirPrivate(dir);
+  // These files go to CI artifacts and code scanning: same masking and owner-only mode as the
+  // HTML and JSON reports.
+  const safe = redactDeep(report, knownSecrets());
   const written: Partial<Record<ExtraReportFormat, string>> = {};
   for (const format of new Set(formats)) {
     if (format === "sarif") {
       const file = path.resolve(dir, SARIF_FILE_NAME);
-      await writeFile(file, JSON.stringify(toSarif(report, sarifOptions), null, 2), "utf8");
+      await writePrivateFile(file, JSON.stringify(toSarif(safe, sarifOptions), null, 2));
       written.sarif = file;
     } else if (format === "junit") {
       const file = path.resolve(dir, JUNIT_FILE_NAME);
-      await writeFile(file, toJunit(report), "utf8");
+      await writePrivateFile(file, toJunit(safe));
       written.junit = file;
     } else {
       throw new Error(

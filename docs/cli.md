@@ -367,10 +367,9 @@ See [telemetry.md](telemetry.md) for Langfuse and Netra setup, config fields, an
 | `opfor run --config <file> --format <list>`              | Extra reports: `sarif`, `junit` (comma separated) — see [ci.md](ci.md)                    |
 | `opfor run --config <file> --baseline <report.json>`     | Compare with an earlier report; `--fail-on new` gates on it                               |
 | `opfor run --config <file> --evaluators-dir <d>`         | Extra evaluator/suite root, repeatable — see [evaluators.md](evaluators.md)               |
-| `opfor run --config <file> --report-dir <d>`             | Alias of `--output`                                                                       |
 | `opfor run --config <file> --outputs-file <p>`           | Append `key=value` run outputs for GitHub Actions — see [ci.md](ci.md)                    |
 | `opfor run --config <file> --ci`                         | Never prompt, no colour; `--config` is required (exit 3 without it)                       |
-| `opfor run --config <file> --allow-production <name>`    | Sign off a run against a config labelled `environment: "production"`                      |
+| `opfor run --config <file> --allow-production <name>`    | Record who approved a run against a config labelled `environment: "production"`           |
 | `opfor run --config <file> --rate-limit <rpm>`           | Cap requests sent to the agent target (requests per minute)                               |
 | `opfor setup --env <path>`                               | Same `--env` flag works on setup                                                          |
 | `opfor hunt --endpoint <url> --objective <t>`            | Autonomous agentic red-team — see [hunt.md](hunt.md)                                      |
@@ -693,5 +692,7 @@ Notes:
 - `SIGTERM` behaves like the first `SIGINT`: the in-flight attack finishes, a partial report is written, and the process exits `2`. A second signal force-quits (`130` for SIGINT, `143` for SIGTERM).
 - A run with no PASS or FAIL verdict (zero executed attacks, or every attack errored) reports a safety score of `N/A` in the console and HTML report, and `safetyScore: null` in the JSON report.
 - `opfor hunt` and `opfor setup` use the same mapping for errors thrown out of the command: a usage error exits `3`, and a crash or aborted prompt exits `2` (it was `1` before). Hunt result codes are listed in the [hunt guide](hunt.md).
-- `--fail-on proven` makes judge-only FAIL verdicts advisory for the exit code, and `--fail-on none` ignores all FAIL verdicts. Incomplete (`2`) still wins. An invalid `--fail-on` value exits `3`. Details and a GitHub Actions example are in [ci.md](ci.md).
+- `--fail-on proven` makes judge-only FAIL verdicts advisory for the exit code, and `--fail-on none` ignores all FAIL verdicts. `proven` exits `3` when the config has neither an `oracle` block nor a telemetry provider.
+- On request-template targets, 403, 404 and 410 stop the run until the target has answered one request with 2xx; after that they go to the judge (a WAF block or a missing record is a result). 401, 405 and 407 always stop the run.
+- The attacker LLM key (`OPENAI_API_KEY`, `LLM_API_KEY`) is no longer sent to the target as a Bearer token. A config that relied on it needs `target.apiKeyEnv` or `TARGET_API_KEY`. Incomplete (`2`) still wins. An invalid `--fail-on` value exits `3`. Details and a GitHub Actions example are in [ci.md](ci.md).
 - An unknown `selection.suite` stops the run before any attack and the error lists the valid suite ids.

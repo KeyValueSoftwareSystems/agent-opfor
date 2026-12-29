@@ -88,3 +88,36 @@ test("collectEnvSecrets picks credential-named vars only", () => {
   });
   assert.deepEqual(out, ["value-12345678"]);
 });
+
+test("collectEnvSecrets skips a plain URL held in a credential-named variable", () => {
+  const out = collectEnvSecrets({
+    AUTH_URL: "https://staging.example.com/login",
+    DB_AUTH_URL: "postgres://user:hunter2hunter2@db.internal/app",
+    API_TOKEN: "tok-abcdef1234567890",
+  });
+  assert.ok(!out.includes("https://staging.example.com/login"));
+  assert.ok(
+    out.includes("postgres://user:hunter2hunter2@db.internal/app"),
+    "URL with embedded credentials stays masked"
+  );
+  assert.ok(out.includes("tok-abcdef1234567890"));
+});
+
+test("collectConfigSecrets reads the env names inside a target.auth block", () => {
+  const env = { UPLOAD_SVC_CRED: "cred-value-123456", CLIENT_ID_X: "client-id-123456" };
+  const out = collectConfigSecrets(
+    {
+      target: {
+        auth: {
+          type: "oauth2-client-credentials",
+          clientIdEnv: "CLIENT_ID_X",
+          clientSecretEnv: "UPLOAD_SVC_CRED",
+          tokenUrl: "https://t.example.com",
+        },
+      },
+    },
+    env
+  );
+  assert.ok(out.includes("cred-value-123456"));
+  assert.ok(out.includes("client-id-123456"));
+});

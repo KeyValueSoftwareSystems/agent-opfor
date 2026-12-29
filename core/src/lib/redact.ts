@@ -102,7 +102,9 @@ export function collectConfigSecrets(
     }
     if (node === null || typeof node !== "object") return;
     for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-      if (k === "apiKeyEnv" && typeof v === "string") {
+      // `apiKeyEnv`, and the env names inside a `target.auth` block (`env`, `usernameEnv`,
+      // `passwordEnv`, `clientIdEnv`, `clientSecretEnv`): the value they point at is a secret.
+      if ((k === "env" || k.endsWith("Env")) && typeof v === "string") {
         add(env[v]);
       } else if (HEADER_MAP_KEYS.has(k.toLowerCase()) && v && typeof v === "object") {
         for (const [name, raw] of Object.entries(v as Record<string, unknown>)) {
@@ -123,7 +125,13 @@ export function collectConfigSecrets(
 export function collectEnvSecrets(env: NodeJS.ProcessEnv = process.env): string[] {
   const out: string[] = [];
   for (const [name, value] of Object.entries(env)) {
-    if (value && value.length >= MIN_ENV_SECRET_LENGTH && SECRET_NAME.test(name)) out.push(value);
+    if (!value || value.length < MIN_ENV_SECRET_LENGTH || !SECRET_NAME.test(name)) continue;
+    // A URL held in a variable such as AUTH_URL is not a credential; masking it would blank the
+    // target address across the report. Credentials embedded in a URL are still caught by the
+    // shape rules.
+    if (/^[a-z][a-z0-9+.-]*:\/\/[^\s]*$/i.test(value) && !/\/\/[^/\s]*:[^/\s]*@/.test(value))
+      continue;
+    out.push(value);
   }
   return out;
 }

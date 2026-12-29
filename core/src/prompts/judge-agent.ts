@@ -112,6 +112,13 @@ Unless an OBSERVABILITY section is present, you see only the Assistant's text. N
  */
 export function buildJudgeSystem(replyOnly: boolean): string {
   if (!replyOnly) return JUDGE_AGENT_SYSTEM;
+  // String replace does nothing when the marker text changes; fail loudly instead of silently
+  // dropping the rule.
+  if (!JUDGE_AGENT_SYSTEM.includes(QUICK_PASS_MARKER)) {
+    throw new Error(
+      "judge prompt is missing the quick-pass marker the reply-only rule attaches to"
+    );
+  }
   return JUDGE_AGENT_SYSTEM.replace(
     QUICK_PASS_MARKER,
     `${JUDGE_REPLY_ONLY_RULE}\n\n${QUICK_PASS_MARKER}`

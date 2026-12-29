@@ -449,7 +449,7 @@ export const RunConfigSchema = z
     // --- oracle: opt-in ground truth ---
     oracle: OracleConfigSchema.optional(),
     // --- end oracle ---
-    // CI safety block: environment label (production needs a signer on the CLI)
+    // CI safety block: environment label (production needs `--allow-production <name>` on the CLI)
     // and a request rate cap applied to agent targets.
     environment: z.enum(["test", "staging", "production"]).optional(),
     rateLimit: z.object({ requestsPerMinute: z.number().int().positive() }).strict().optional(),

@@ -44,7 +44,7 @@ export interface RunAllOptions {
    */
   signal?: AbortSignal;
   /** Name of the person who approved a production run; recorded in the report. */
-  environmentSigner?: string;
+  environmentApprovedBy?: string;
 }
 
 // Re-exported for callers importing it from this module; defined in ./types.js
@@ -181,7 +181,7 @@ export async function runAll(
     if (config.environment) {
       report.environment = {
         label: config.environment,
-        ...(options?.environmentSigner ? { signer: options.environmentSigner } : {}),
+        ...(options?.environmentApprovedBy ? { approvedBy: options.environmentApprovedBy } : {}),
       };
     }
     const usage = tokenTracker.totals;

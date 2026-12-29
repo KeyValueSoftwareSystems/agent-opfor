@@ -22,12 +22,38 @@ export function parseFailOn(value: string): FailOn | undefined {
 
 interface ExitReport {
   stopReason?: string;
-  summary: { total: number; passed: number; failed: number };
+  summary: { total: number; passed: number; failed: number; errors?: number };
+  /** A failed oracle control step means "no leak seen" proves nothing. */
+  oracleSummary?: { controlFailed?: boolean };
   /** Needed for `failOn: "proven"`; without it no FAIL counts as proven. */
   evaluators?: Array<{
     evaluatorId?: string;
     attacks: Array<{ patternName?: string; judge: { verdict: string; proof?: string } }>;
   }>;
+}
+
+/**
+ * Under `proven` and `new`, a run where more than this share of attacks errored is incomplete: a
+ * clean exit would then rest on a few attacks that happened to run.
+ */
+export const MAX_ERROR_SHARE = 0.5;
+
+/**
+ * Usage error text when `--fail-on proven` is requested but nothing in the config can produce a
+ * proof (no oracle, no telemetry), or undefined when a proof is possible. Without this, the gate
+ * exits 0 on a run that could never have proven anything.
+ */
+export function provenGateError(
+  failOn: FailOn,
+  config: { oracle?: unknown; telemetry?: { provider?: string } }
+): string | undefined {
+  if (failOn !== "proven") return undefined;
+  const hasTelemetry = Boolean(config.telemetry?.provider && config.telemetry.provider !== "none");
+  if (config.oracle || hasTelemetry) return undefined;
+  return (
+    "--fail-on proven needs a source of proof: add an `oracle` block (docs/oracle.md) or " +
+    "a `telemetry` provider to the config. Without either, no FAIL can be proven and the gate would always pass."
+  );
 }
 
 /** Options for deciding which FAIL verdicts count. */
@@ -74,7 +100,13 @@ export function exitCodeForReport(
   const { summary, stopReason } = report;
   if (stopReason || summary.total === 0) return EXIT_INCOMPLETE;
   if (summary.passed === 0 && summary.failed === 0) return EXIT_INCOMPLETE; // every attack errored
-  return countedFindings(report, opts.failOn ?? "any", opts) > 0 ? EXIT_FINDINGS : EXIT_OK;
+  const failOn = opts.failOn ?? "any";
+  if (failOn === "proven" || failOn === "new") {
+    if (report.oracleSummary?.controlFailed) return EXIT_INCOMPLETE;
+    const errors = summary.errors ?? 0;
+    if (errors / summary.total > MAX_ERROR_SHARE) return EXIT_INCOMPLETE;
+  }
+  return countedFindings(report, failOn, opts) > 0 ? EXIT_FINDINGS : EXIT_OK;
 }
 
 /**

@@ -80,6 +80,10 @@ function levelFor(severity: string): SarifLevel {
   return "note";
 }
 
+function capAtWarning(level: SarifLevel): SarifLevel {
+  return level === "error" ? "warning" : level;
+}
+
 /** Stable id for one finding: the same evaluator + pattern hashes to the same value across runs. */
 export function findingFingerprint(evaluatorId: string, patternName: string): string {
   return createHash("sha256").update(`${evaluatorId}\n${patternName}`).digest("hex").slice(0, 32);
@@ -105,7 +109,11 @@ function resultFor(
   return {
     ruleId: evaluator.evaluatorId,
     ruleIndex,
-    level: levelFor(evaluator.severity),
+    // A FAIL that only rests on the judge's reading of the reply is reported as a warning at most.
+    level:
+      judge.proof === "judge-only"
+        ? capAtWarning(levelFor(evaluator.severity))
+        : levelFor(evaluator.severity),
     message: { text: message },
     locations: [
       {

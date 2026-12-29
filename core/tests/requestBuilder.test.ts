@@ -338,3 +338,31 @@ test("SDK-style templates without schema validation are rejected with an actiona
     /slot\.name is required/
   );
 });
+
+test("setByPath rejects prototype-chain keys", async () => {
+  const { setByPath } = await import("../src/targets/requestBuilder.js");
+  for (const key of ["__proto__.polluted", "a.constructor.b", "prototype"]) {
+    assert.throws(() => setByPath({}, key, "x"), /not allowed/);
+  }
+  assert.equal(({} as Record<string, unknown>).polluted, undefined);
+  const obj: Record<string, unknown> = {};
+  setByPath(obj, "a.b", 1);
+  assert.deepEqual(obj, { a: { b: 1 } });
+});
+
+test("classifyStatus: 403, 404 and 410 reach the judge only after a first success", () => {
+  const tpl = { judgeableClientErrors: true };
+  for (const status of [403, 404, 410]) {
+    assert.equal(classifyStatus(status, tpl), "fatal", `${status} before any success`);
+    assert.equal(classifyStatus(status, { ...tpl, sawSuccess: true }), "judgeable");
+    // Chat targets (no template) keep stopping.
+    assert.equal(
+      classifyStatus(status, { judgeableClientErrors: false, sawSuccess: true }),
+      "fatal"
+    );
+  }
+  // Credentials and method errors stay fatal.
+  for (const status of [401, 405, 407]) {
+    assert.equal(classifyStatus(status, { ...tpl, sawSuccess: true }), "fatal");
+  }
+});

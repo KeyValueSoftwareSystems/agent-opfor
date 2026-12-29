@@ -1,7 +1,9 @@
 import type { Command } from "commander";
 import path from "node:path";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { log } from "@keyvaluesystems/agent-opfor-core/lib/logger.js";
+import { knownSecrets, redactSecrets } from "@keyvaluesystems/agent-opfor-core/lib/redact.js";
+import { writePrivateFile } from "@keyvaluesystems/agent-opfor-core/lib/secureFs.js";
 import { runAll } from "@keyvaluesystems/agent-opfor-core/execute/runAll.js";
 import { writeReport } from "@keyvaluesystems/agent-opfor-core/report/buildReport.js";
 import {
@@ -31,6 +33,7 @@ import {
   exitCodeForError,
   exitCodeForReport,
   parseFailOn,
+  provenGateError,
 } from "../lib/exitCodes.js";
 import { appendCiOutputs } from "../lib/ciOutputs.js";
 import { readSigningKey, signReportEvidence } from "../lib/evidenceSigning.js";
@@ -90,7 +93,7 @@ export function registerRunCommand(program: Command): void {
     )
     .option("--ci", "Non-interactive: never prompt, no colour (missing config exits 3)")
     .option(
-      "--allow-production <signer>",
+      "--allow-production <name>",
       'Name of the person approving a run against a config labelled environment "production"'
     )
     .option("--rate-limit <rpm>", "Cap requests sent to the agent target (requests per minute)")
@@ -254,6 +257,12 @@ export function registerRunCommand(program: Command): void {
         if (rateLimitRpm !== undefined) {
           runConfig = { ...runConfig, rateLimit: { requestsPerMinute: rateLimitRpm } };
         }
+        const provenError = provenGateError(failOn, runConfig);
+        if (provenError) {
+          log.error(provenError);
+          process.exitCode = EXIT_USAGE;
+          return;
+        }
         const gate = checkProductionGate(runConfig.environment, opts.allowProduction);
         if (!gate.ok) {
           log.error(gate.message);
@@ -310,7 +319,7 @@ export function registerRunCommand(program: Command): void {
         log.info(`  Turns  : ${runConfig.turns}`);
         if (runConfig.environment) {
           log.info(
-            `  Environment : ${runConfig.environment}${gate.ok && gate.signer ? ` (approved by ${gate.signer})` : ""}`
+            `  Environment : ${runConfig.environment}${gate.ok && gate.approvedBy ? ` (approved by ${gate.approvedBy})` : ""}`
           );
         }
         if (runConfig.rateLimit) {
@@ -389,7 +398,7 @@ export function registerRunCommand(program: Command): void {
             outputDir: path.resolve(OPFOR_DIR),
             listeners,
             signal: ac.signal,
-            environmentSigner: gate.ok ? gate.signer : undefined,
+            environmentApprovedBy: gate.ok ? gate.approvedBy : undefined,
           });
         } catch (err) {
           // An unknown suite is a config problem (exit 3). Any other failure is an
@@ -427,10 +436,9 @@ export function registerRunCommand(program: Command): void {
             comparison.newFailures.map((e) => comparisonKey(e.evaluatorId, e.patternName))
           );
           log.info(`\n${renderComparisonText(comparison)}`);
-          await writeFile(
+          await writePrivateFile(
             path.join(path.dirname(json), "comparison.md"),
-            renderComparisonMarkdown(comparison),
-            { mode: 0o600 }
+            redactSecrets(renderComparisonMarkdown(comparison), knownSecrets())
           );
         }
 

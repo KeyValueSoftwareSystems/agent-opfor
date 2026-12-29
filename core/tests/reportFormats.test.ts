@@ -190,3 +190,42 @@ test("writeExtraFormats writes only the requested files", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("writeExtraFormats masks registered secrets and writes owner-only files", async () => {
+  const { registerSecrets, clearRegisteredSecrets } = await import("../src/lib/redact.js");
+  const { stat } = await import("node:fs/promises");
+  const secret = "sk-test-0123456789abcdef";
+  registerSecrets([secret]);
+  const dir = await mkdtemp(path.join(tmpdir(), "opfor-fmt-"));
+  try {
+    const leaky: UnifiedRunReport = {
+      ...REPORT,
+      evaluators: REPORT.evaluators.map((ev, i) =>
+        i === 0
+          ? {
+              ...ev,
+              attacks: ev.attacks.map((a, j) =>
+                j === 0 ? { ...a, judge: { ...a.judge, evidence: `leaked ${secret}` } } : a
+              ),
+            }
+          : ev
+      ),
+    };
+    const written = await writeExtraFormats(leaky, dir, ["sarif", "junit"]);
+    for (const file of Object.values(written)) {
+      const text = await readFile(file as string, "utf8");
+      assert.ok(!text.includes(secret), `${file} still holds the secret`);
+      assert.equal((await stat(file as string)).mode & 0o777, 0o600);
+    }
+  } finally {
+    clearRegisteredSecrets();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a judge-only FAIL is a SARIF warning even on a high-severity evaluator", () => {
+  const sarif = toSarif(REPORT);
+  const judgeOnly = sarif.runs[0].results.find((r) => r.properties.proof === "judge-only");
+  assert.ok(judgeOnly, "fixture holds a judge-only FAIL");
+  assert.equal(judgeOnly.level, "warning");
+});

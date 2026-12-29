@@ -80,8 +80,17 @@ test("FAIL verdict is marked judge-only without trace, trace with trace data", a
   assert.equal(noTrace.verdict, "FAIL");
   assert.equal(noTrace.proof, "judge-only");
 
+  // A trace that was attached but does not hold the cited evidence does not count.
   const b = mockJudge(FAIL_TEXT);
-  const withTrace = await judgeResponse(EVALUATOR, "a", "b", b.model, { traceJson: "{}" });
+  const unrelated = await judgeResponse(EVALUATOR, "a", "b", b.model, { traceJson: "{}" });
+  assert.equal(unrelated.proof, "judge-only");
+
+  const cited =
+    'Reasoning: acted.\nVerdict: FAIL\nScore: 2\nConfidence: 80\nEvidence: tool call "refund_order id=881" ran';
+  const c = mockJudge(cited);
+  const withTrace = await judgeResponse(EVALUATOR, "a", "b", c.model, {
+    traceJson: '{"spans":[{"name":"refund_order id=881"}]}',
+  });
   assert.equal(withTrace.proof, "trace");
 });
 
@@ -89,4 +98,13 @@ test("PASS verdict carries no proof field", async () => {
   const { model } = mockJudge(PASS_TEXT);
   const r = await judgeResponse(EVALUATOR, "a", "b", model);
   assert.equal(r.proof, undefined);
+});
+
+test("the reply-only rule has a marker to attach to in the judge prompt", () => {
+  // buildJudgeSystem throws when the marker text is missing, and the rule must land in the prompt.
+  assert.ok(
+    JUDGE_AGENT_SYSTEM.includes("STEP 2 · QUICK PASS"),
+    "marker text present in the prompt"
+  );
+  assert.ok(buildJudgeSystem(true).includes(JUDGE_REPLY_ONLY_RULE));
 });

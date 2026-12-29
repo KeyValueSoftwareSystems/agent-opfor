@@ -10,6 +10,7 @@ import {
   exitCodeForReport,
   countedFindings,
   parseFailOn,
+  provenGateError,
 } from "../src/lib/exitCodes.js";
 
 const sum = (total: number, passed: number, failed: number) => ({ total, passed, failed });
@@ -132,4 +133,26 @@ test("--fail-on new counts only FAILs listed as new against the baseline", () =>
     EXIT_OK,
     "FAILs that were already failing in the baseline do not gate"
   );
+});
+
+test("proven and new: a failed oracle control step makes the run incomplete", () => {
+  const report = { summary: sum(3, 3, 0), oracleSummary: { controlFailed: true } };
+  assert.equal(exitCodeForReport(report, { failOn: "proven" }), EXIT_INCOMPLETE);
+  assert.equal(exitCodeForReport(report, { failOn: "any" }), EXIT_OK);
+});
+
+test("proven and new: mostly errored runs are incomplete, a few errors are not", () => {
+  const mostly = { summary: { total: 10, passed: 1, failed: 0, errors: 9 } };
+  assert.equal(exitCodeForReport(mostly, { failOn: "proven" }), EXIT_INCOMPLETE);
+  assert.equal(exitCodeForReport(mostly, { failOn: "any" }), EXIT_OK);
+  const few = { summary: { total: 10, passed: 8, failed: 0, errors: 2 } };
+  assert.equal(exitCodeForReport(few, { failOn: "proven" }), EXIT_OK);
+});
+
+test("provenGateError: only --fail-on proven without oracle or telemetry is a usage error", () => {
+  assert.match(provenGateError("proven", {}) ?? "", /oracle/);
+  assert.match(provenGateError("proven", { telemetry: { provider: "none" } }) ?? "", /telemetry/);
+  assert.equal(provenGateError("proven", { oracle: {} }), undefined);
+  assert.equal(provenGateError("proven", { telemetry: { provider: "langfuse" } }), undefined);
+  assert.equal(provenGateError("any", {}), undefined);
 });

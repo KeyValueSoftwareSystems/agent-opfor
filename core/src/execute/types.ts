@@ -223,7 +223,7 @@ export interface RunConfig {
   oracle?: OracleConfig;
   // --- end oracle ---
   // -- CI safety block ------------------------------------------------------
-  /** Where the target runs. "production" needs an explicit signer on the CLI. */
+  /** Where the target runs. "production" needs an explicit `--allow-production <name>` on the CLI. */
   environment?: "test" | "staging" | "production";
   /** Cap on requests sent to an agent target; omitted means unlimited. */
   rateLimit?: { requestsPerMinute: number };
@@ -411,8 +411,8 @@ export interface UnifiedRunReport {
   /** Reproducibility record: versions, config hash, models and evaluator hashes. See docs/evidence.md. */
   manifest?: RunManifest;
   // -- CI safety block ------------------------------------------------------
-  /** Environment label from the config; `signer` is set for an approved production run. */
-  environment?: { label: string; signer?: string };
+  /** Environment label from the config; `approvedBy` is the free-text name given to `--allow-production`; it is not an identity check. */
+  environment?: { label: string; approvedBy?: string };
   // -- end CI safety block --------------------------------------------------
 }
 
